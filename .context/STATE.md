@@ -1,4 +1,18 @@
 # Antigravity v2.1.14 Hub SIM-attribution fix & release — 2026-11-27
+## 2026-12-05 — Hub relay sender gate completed & JVM suites verified
+### هدف جاری
+تکمیل رفتار «هاب = رله هر فرستنده» پس از ff0cf69 و تأیید تست‌ها روی این ماشین.
+### کارهای انجام‌شده
+دو گیت باقی‌مانده که فرستنده‌های غیرهماهنگ را برای هاب هنوز رد می‌کردند همراستا شد: `SmsForwardRepository.transmitClaimedLog` لیست هماهنگ را فقط در نقش DRIVER اعمال می‌کند و استخراج OTP هاب از `OtpExtractor.extractUtcMsOtpNoSenderGate` می‌آید؛ `SmsReceiver` نیز لیست هماهنگ را فقط در نقش DRIVER اعمال می‌کند. تست‌های `HubDurableEnqueueTest` (بازگرداندن ریست `sDefaultInstance` وورک‌منیجر) و `DriverForwardingStrategyTest` (assertهای DRIVER-aware) اصلاح شدند.
+اجرای `./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest`: Driver ۳۸۸ (۳۸۶ pass، ۰ fail، ۲ skip)، Hub ۳۲۹ (۳۲۸ pass، ۰ fail، ۱ skip) — BUILD SUCCESSFUL. کامیت 3acf3c8 و push به origin/main.
+### فایل‌های تغییریافته
+app/src/main/java/com/example/data/repository/SmsForwardRepository.kt, app/src/main/java/com/example/receiver/SmsReceiver.kt, app/src/test/java/com/example/DriverForwardingStrategyTest.kt, app/src/test/java/com/example/HubDurableEnqueueTest.kt, .context/STATE.md.
+### تسک دقیق بعدی
+انتشار نسخه بعدی (assembleRelease + امضای کانال + نصب درجا) پس از تأیید APK؛ `gradle/gradle-daemon-jvm.properties` همچنان untracked است و package نمی‌شود.
+### تصمیمات فنی و چرا
+گیت فرستنده در سه لایه وجود داشت (`SmsForwarderClient`، `SmsForwardRepository`، `SmsReceiver`)؛ لایه کلاینت در ff0cf69 درست شد و دو لایه دیگر اکنون هم‌راستا شدند. ریست WorkManager در تست لازم است چون `sDefaultInstance` بین کلاس‌های تست در یک sandbox باقی می‌ماند.
+### نکات حساس و موانع
+رفتار هاب با SMS واقعی و نصب درجا هنوز اعتبارسنجی نشده؛ تست‌ها روی JVM/Robolectric هستند.
 ## 2026-12-04 — Repo alignment: main fast-forward, hub-relay delta committed, tooling state ignored
 ### هدف جاری
 همگام‌سازی مخزن فورواردر (لوکال، GitHub) و تمیز کردن وضعیت git مطابق سیاست main-only.
