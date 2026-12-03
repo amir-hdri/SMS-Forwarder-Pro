@@ -1,4 +1,17 @@
 # Antigravity v2.1.14 Hub SIM-attribution fix & release — 2026-11-27
+## 2026-12-04 — Repo alignment: main fast-forward, hub-relay delta committed, tooling state ignored
+### هدف جاری
+همگام‌سازی مخزن فورواردر (لوکال، GitHub) و تمیز کردن وضعیت git مطابق سیاست main-only.
+### کارهای انجام‌شده
+main به d2f2e84 (GitHub) fast-forward شد؛ تغییرات محلی در انتظار (Hub relay بدون گیت فرستنده، OtpExtractor بدون sender-gate برای هاب، ساده‌سازی HubDurableEnqueueTest، به‌روزرسانی HubDirectForwardTest/SmsParserTest) در کامیت ff0cf69 ثبت و به origin پوش شد؛ .pytest_cache از tracking خارج و پوشه‌های ابزار محلی (.idea/.agents/.codeclone) به .gitignore اضافه شد. snapshot قبلی در stash «pre-merge-snapshot-2026-12-05» حفظ شد.
+### فایل‌های تغییریافته
+app/src/main/java/com/example/network/SmsForwarderClient.kt, app/src/main/java/com/example/otp/OtpExtractor.kt, app/src/test/java/com/example/HubDurableEnqueueTest.kt, app/src/test/java/com/example/SmsParserTest.kt, app/src/testHub/java/com/example/HubDirectForwardTest.kt, .gitignore, .pytest_cache (untracked), .context/STATE.md.
+### تسک دقیق بعدی
+اجرای testDriverDebugUnitTest/testHubDebugUnitTest برای تأیید رفتار جدید استخراج OTP، سپس تصمیم انتشار نسخه بعدی.
+### تصمیمات فنی و چرا
+هیچ شاخه دیگری وجود نداشت (main-only)؛ ادغام = fast-forward + کامیت دلتای محلی؛ حذف نکردن stash برای بازیابی‌پذیری.
+### نکات حساس و موانع
+رفتار استخراج OTP در نقش هاب تغییر کرده (هر فرستنده)؛ تست‌ها روی این ماشین اجرا نشده و باید قبل از انتشار verify شوند.
 
 Current release `v2.1.14` (`versionCode=17`, source commit `70125d203b4b3265b3223f0b6812e7cc0c7e6545`, tag `v2.1.14`) preserves all `v2.1.13` hardening (`OverwritingInputMerger` R8 keep, `ServerClock`, `RemoteConfig`, Hub direct OTP forwarding, `SmsParser` triggers, Keystore `SKIPPED` logging, STOP/consent/RSA/Central HTTP80) and fixes Hub direct-SMS SIM misattribution caused by digits in Android `subId` (e.g. `SIM 1 (Sub #2)`, `SIM 1 (Sub #12)`, `Sub #2`):
 - **Structured SIM slot & target detection (`DriverSmsSubscription.kt`, `SmsReceiver.kt`, `SmsForwarderClient.kt`)**:
