@@ -89,7 +89,9 @@ class SmsReceiver : BroadcastReceiver() {
             }
         } else {
             com.example.update.RemoteConfig.ensureOverlayRestored(context.applicationContext)
-            if (!com.example.utils.SmsParser.isWhitelistedSender(sender)) {
+            // Hub is a pure relay and must capture any sender; the whitelist gates DRIVER only.
+            if (com.example.BuildConfig.APP_ROLE == "DRIVER" &&
+                !com.example.utils.SmsParser.isWhitelistedSender(sender)) {
                 return
             }
         }
