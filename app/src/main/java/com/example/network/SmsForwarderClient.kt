@@ -108,10 +108,19 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
         BarProContract.configurationError(config, requireRecipient = !isHubRole)?.let { return@withContext failure(it) }
         if (!BarProContract.isTimestampAcceptable(timestamp, ServerClock.calibratedNow(appContext)))
             return@withContext failure("کد منقضی است یا ساعت دستگاه درست نیست.")
-        // Raw carrier messages use the same coordinated-sender policy for both roles.
-        // Signed driver relays and activation proofs use their own authenticated routes.
-        val otp = SmsParser.extractOtp(messageBody, sender)
-            ?: return@withContext failure("پیامک شامل کد OTP معتبر از فرستنده هماهنگ‌شده نیست.")
+        // Hub is a pure relay — any sender is allowed; whitelist and OTP gates apply only to DRIVER.
+        if (!isHubRole) {
+            if (sender.isBlank() || !SmsParser.isWhitelistedSender(sender))
+                return@withContext failure("شماره فرستنده در لیست هماهنگ‌شده نیست.")
+        }
+        val otp = if (isHubRole) {
+            // Hub relays the full message body; OTP is extracted without sender whitelist restriction
+            com.example.otp.OtpExtractor.extractUtcMsOtpNoSenderGate(messageBody)
+                ?: return@withContext failure("این پیامک کد OTP معتبر برای بارپرو ندارد.")
+        } else {
+            SmsParser.extractOtp(messageBody, sender)
+                ?: return@withContext failure("پیامک شامل کد OTP معتبر نیست.")
+        }
         val phone = SmsParser.normalizePhoneNumber(config.driverPhone)
         val resolvedSimIndex = com.example.utils.DriverSmsSubscription.slotNumber(simSlot)
             ?: appContext?.let { ctx ->
