@@ -24,3 +24,9 @@ __pycache__/
 *.pyo
 *.apk
 graphify-out/
+
+graphify-out/
+.idea/
+.pytest_cache/
+.agents/
+.codeclone/

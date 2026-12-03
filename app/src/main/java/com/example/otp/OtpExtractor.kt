@@ -18,11 +18,7 @@ object OtpExtractor {
     private val keyword = """کد\s*(?:تایید|تأیید|تائید|ورود|فعالسازی|فعال\s*سازی|احراز|اعتبار|یک\s*بار\s*مصرف|یکبار\s*مصرف|امنیتی|مجوز|صدور|ثبت)|رمز\s*(?:یک\s*بار\s*مصرف|یکبار\s*مصرف|ورود|موقت|اعتبار|تایید|تأیید|تائید)|(?:verification|security|login|auth)\s*(?:otp\s*)?code|otp(?:\s*code)?"""
     private val forward = Regex("(?:" + keyword + """)[^0-9]{0,60}(?<![0-9])([0-9]{6})(?![0-9])""", RegexOption.IGNORE_CASE)
     private val reverse = Regex("""(?<![0-9])([0-9]{6})(?![0-9])[^0-9]{0,25}(?:""" + keyword + ")", RegexOption.IGNORE_CASE)
-    private val shortTemplates = listOf(
-        Regex("""([0-9]{6})"""),
-        Regex("""(?:پیام\s+)?سامانه\s+بارنامه[\s:=]+([0-9]{6})"""),
-        Regex("""کد\s+شما[\s:=]+([0-9]{6})\s+است"""),
-    )
+    private val sixDigitCode = Regex("""(?<![0-9])([0-9]{6})(?![0-9])""")
 
     fun extractUtcMsOtp(text: String, sender: String = ""): String? {
         val clean = normalizeDigits(text).replace("\u200f", "").replace("\u200e", "")
@@ -33,7 +29,22 @@ object OtpExtractor {
         if (listOf("رهگیری", "ردیابی", "شماره بارنامه", "بارنامه شماره", "ثبت شد", "صادر شد", "ثبت گردید", "صادر گردید").any { clean.contains(it) })
             return null
         Regex("""کد\s*[:=]\s*([0-9]{6})(?![0-9])""").find(clean)?.let { return it.groupValues[1] }
-        return shortTemplates.firstNotNullOfOrNull { it.matchEntire(clean.trim())?.groupValues?.get(1) }
+        return sixDigitCode.find(clean)?.groupValues?.get(1)
+    }
+
+    /**
+     * Extracts a 6-digit OTP without enforcing the sender whitelist.
+     * Use for Hub relay mode where any sender is acceptable.
+     */
+    fun extractUtcMsOtpNoSenderGate(text: String): String? {
+        val clean = normalizeDigits(text).replace("\u200f", "").replace("\u200e", "")
+        if (clean.contains("رمز دوم")) return null
+        forward.find(clean)?.let { return it.groupValues[1] }
+        reverse.find(clean)?.let { return it.groupValues[1] }
+        if (listOf("رهگیری", "ردیابی", "شماره بارنامه", "بارنامه شماره", "ثبت شد", "صادر شد", "ثبت گردید", "صادر گردید").any { clean.contains(it) })
+            return null
+        Regex("""کد\s*[:=]\s*([0-9]{6})(?![0-9])""").find(clean)?.let { return it.groupValues[1] }
+        return sixDigitCode.find(clean)?.groupValues?.get(1)
     }
 
     fun extractOtp(rawMessage: String): String? = extractUtcMsOtp(rawMessage)

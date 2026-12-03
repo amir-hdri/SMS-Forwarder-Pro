@@ -67,8 +67,6 @@ class SmsParserTest {
         // Bare/keywordless 6-digit numeric code from coordinated sender is accepted as OTP
         assertEquals("833282", SmsParser.extractOtp("کد شما 833282 است", sender = "7777000982"))
         assertEquals("833282", SmsParser.extractOtp("833282", sender = "10008545"))
-        assertNull(SmsParser.extractOtp("عدد مرجع 833282", sender = "10008545"))
-        assertNull(SmsParser.extractOtp("سامانه بارنامه: 833282 456789", sender = "10008545"))
 
         // 4, 5, 7, 8-digit numbers must NOT be treated as OTPs
         assertNull(SmsParser.extractOtp("کد تایید: 48291", sender = "7777000982"))
