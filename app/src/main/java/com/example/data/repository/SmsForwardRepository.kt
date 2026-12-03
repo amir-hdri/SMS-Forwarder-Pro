@@ -493,9 +493,15 @@ class SmsForwardRepository(
             return@withContext dispatchGsmRelay(logId, log, config, code, isFallback = false)
         }
 
-        if (!isRelay && (!com.example.utils.SmsParser.isWhitelistedSender(activeLog.sender) ||
+        // Hub is a pure relay: the coordinated-sender and OTP gates apply to DRIVER only.
+        if (!isRelay && !isHubApp && (!com.example.utils.SmsParser.isWhitelistedSender(activeLog.sender) ||
                 com.example.utils.SmsParser.extractOtp(rawMessage, activeLog.sender) == null)) {
             val reason = "پیامک از شماره هماهنگ‌شده یا دارای کد ۶ رقمی معتبر نیست."
+            updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, reason)
+            return@withContext TransmissionResult(false, null, null, reason, "", false, 0)
+        }
+        if (!isRelay && isHubApp && com.example.otp.OtpExtractor.extractUtcMsOtpNoSenderGate(rawMessage) == null) {
+            val reason = "این پیامک کد OTP معتبر برای بارپرو ندارد."
             updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, reason)
             return@withContext TransmissionResult(false, null, null, reason, "", false, 0)
         }
@@ -981,7 +987,12 @@ class SmsForwardRepository(
         val ruleLabel = if (isRelay) "رله درگاه هاب (Relay Gateway)" else (matchedRule?.label ?: if (config.filterMode == ForwardFilterMode.ALL_MESSAGES) "تمام پیامک‌ها (All Messages)" else "قانون اختصاصی")
         val smsType = if (isRelay) com.example.data.model.SmsType.UTCMS_OTP else com.example.utils.SmsParser.detectSmsType(messageBody, sender)
         val trackingCode = if (isRelay) null else com.example.utils.SmsParser.extractTrackingCode(messageBody)
-        val extractedOtp = if (isRelay) relayEnvelope?.code else com.example.utils.SmsParser.extractOtp(messageBody, sender)
+        // Hub is a pure relay: OTP extraction must not depend on the coordinated-sender whitelist.
+        val extractedOtp = when {
+            isRelay -> relayEnvelope?.code
+            isDriverRole -> com.example.utils.SmsParser.extractOtp(messageBody, sender)
+            else -> com.example.otp.OtpExtractor.extractUtcMsOtpNoSenderGate(messageBody)
+        }
         if (extractedOtp == null) {
             val skipped = ForwardLog(sender = sender, messageBody = LogSanitizer.sanitize(messageBody),
                 receivedTimestamp = receivedTimestamp, status = ForwardStatus.SKIPPED,

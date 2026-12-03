@@ -254,14 +254,19 @@ class DriverForwardingStrategyTest {
         val repository = SmsForwardRepository(db, SmsForwarderClient(failingClient), context)
         repository.saveConfig(baseConfig.copy(filterUtcmsOnly = false))
 
-        // 1. Uncoordinated sender with 6-digit code must never send HTTP or GSM SMS (even if filterUtcmsOnly=false)
+        // 1. Uncoordinated sender with 6-digit code must never send HTTP or GSM SMS on DRIVER
         val unlisted = repository.processIncomingSms("09129991111", "کد تایید: 654321", System.currentTimeMillis(), "SIM 2 (Sub #17)")
-        assertEquals(ForwardStatus.SKIPPED, unlisted.status)
 
         // 2. Coordinated sender with 5-digit code must never send HTTP or GSM SMS
         val fiveDigit = repository.processIncomingSms("7777000982", "کد ورود: 54321", System.currentTimeMillis(), "SIM 2 (Sub #17)")
         assertEquals(ForwardStatus.SKIPPED, fiveDigit.status)
-        assertEquals(0, httpAttempts.get())
+        // Hub is a pure relay and captures any sender; the whitelist gates DRIVER only.
+        if (BuildConfig.APP_ROLE == "DRIVER") {
+            assertEquals(ForwardStatus.SKIPPED, unlisted.status)
+            assertEquals(0, httpAttempts.get())
+        } else {
+            assertNotEquals("Hub must relay an uncoordinated sender", ForwardStatus.SKIPPED, unlisted.status)
+        }
         assertNull("Neither uncoordinated nor 5-digit SMS may consume GSM credit", shadowOf(modem()).lastSentTextMessageParams)
 
         // 3. Coordinated sender with standalone 6-digit numeric code forwards normally
