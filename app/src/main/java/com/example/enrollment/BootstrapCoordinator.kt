@@ -26,6 +26,7 @@ class BootstrapCoordinator(
     private val progress: (String) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend () -> Unit = { delay(3_000) },
+    private val throttlePause: suspend () -> Unit = { delay(THROTTLE_RETRY_MS) },
     private val smsState: ((String) -> BootstrapSmsDispatch.State?)? = null
 ) {
     private val mutex = Mutex()
@@ -73,10 +74,13 @@ class BootstrapCoordinator(
         val protocol = pending.optString("protocol", DeviceBootstrapKey.PROTOCOL)
         require(protocol == if (normalized.isEmpty()) DeviceBootstrapKey.AUTOMATIC_PROTOCOL else DeviceBootstrapKey.PROTOCOL)
         var consecutivePollNetworkErrors = 0
+        var throttledUntil = pending.optLong("throttled_until", 0L)
         repeat(60) {
             if (now() >= pending.getLong("expires_at")) { stage(null); throw BootstrapHttpException(410) }
             val attempt = smsState?.invoke(nonce)
-            val needsDispatch = if (smsState == null) !pending.getBoolean("sent")
+            // A throttle never authorizes another request or another SMS:
+            // until the persisted window passes, this challenge only polls.
+            val needsDispatch = now() >= throttledUntil && if (smsState == null) !pending.getBoolean("sent")
                 else attempt == null || (now() >= attempt.retryAt && attempt.attempts < com.example.utils.SmsDispatch.MAX_ATTEMPTS)
             if (needsDispatch) {
                 progress("در حال ارسال پیامک تأیید از سیم‌کارت انتخاب‌شده…")
@@ -100,6 +104,18 @@ class BootstrapCoordinator(
                 }
             } catch (error: BootstrapHttpException) {
                 if (error.code == 410) stage(null)
+                if (error.code == 429) {
+                    // Keep this same challenge, device and SIM, wait out a
+                    // bounded window and persist it, so a restart, a network
+                    // drop or the next foreground resumes this attempt
+                    // instead of starting another one or resending the SMS.
+                    throttledUntil = now() + THROTTLE_RETRY_MS
+                    pending.put("throttled_until", throttledUntil)
+                    stage(pending.toString())
+                    progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از چند دقیقه ادامه می‌یابد.")
+                    throttlePause()
+                    return@repeat
+                }
                 throw error
             } catch (error: IOException) {
                 consecutivePollNetworkErrors++
@@ -124,5 +140,8 @@ class BootstrapCoordinator(
 
     companion object {
         private const val MAX_CONSECUTIVE_POLL_IO_ERRORS = 3
+        // The server's own throttle window; the challenge's own deadline
+        // still governs how long this same attempt may be resumed.
+        internal const val THROTTLE_RETRY_MS = 60_000L
     }
 }
