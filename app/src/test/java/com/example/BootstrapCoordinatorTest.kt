@@ -152,4 +152,88 @@ class BootstrapCoordinatorTest {
         assertEquals("b".repeat(43), updated.getString("nonce"))
         assertEquals("علی رضایی", updated.getString("requested_name"))
     }
+
+    @Test fun throttledPollPersistsWindowAndResumesSameChallengeWithoutResendingSms() = runBlocking {
+        var staged: String? = null
+        var requests = 0
+        var sends = 0
+        var polls = 0
+        var clock = 1_000L
+        val events = mutableListOf<BootstrapEvent>()
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        fun coordinator() = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ ->
+                requests++
+                JSONObject().put("protocol", "barpro-bootstrap-v1").put("nonce", "n".repeat(43))
+                    .put("expires_in", 900).put("hub_phone_mci", "09120000002").put("hub_phone_irancell", "")
+            },
+            poll = { _, _, _ ->
+                polls++
+                if (polls == 1) throw BootstrapHttpException(429, "poll")
+                JSONObject().put("status", "pending")
+            },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> sends++; true },
+            now = { clock },
+            pause = { clock += 1_000L },
+            throttlePause = {
+                // Simulate app restart / stop during throttle wait, then advancing clock past window.
+                clock += BootstrapCoordinator.THROTTLE_RETRY_MS
+            },
+            onEvent = { events.add(it) }
+        )
+        try {
+            coordinator().start("09120000001", "synthetic-device")
+            fail("Expected BootstrapPending")
+        } catch (_: BootstrapPending) { }
+        assertEquals(1, requests)
+        assertEquals(1, sends)
+        assertTrue(events.any { it is BootstrapEvent.Throttled })
+        assertTrue(JSONObject(staged!!).getLong("throttled_until") > 1_000L)
+    }
+
+    @Test fun restartWhileThrottledWaitsBeforePollingAndNeverResendsSms() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var clock = 10_000L
+        var staged: String? = JSONObject()
+            .put("phone", "09120000001")
+            .put("device_id", "synthetic-device")
+            .put("nonce", "n".repeat(43))
+            .put("expires_at", 900_000L)
+            .put("destination", "09120000002")
+            .put("public_key", DeviceBootstrapKey { pair }.publicKey())
+            .put("server", "https://fleet.example.test/")
+            .put("sent", true)
+            .put("protocol", "barpro-bootstrap-v1")
+            .put("throttled_until", 50_000L)
+            .toString()
+        var sends = 0
+        var pollsBeforeExpiry = 0
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ -> error("Existing challenge must be reused") },
+            poll = { _, _, _ ->
+                if (clock < 50_000L) pollsBeforeExpiry++
+                JSONObject().put("status", "pending")
+            },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> sends++; true },
+            now = { clock },
+            pause = { clock += 5_000L },
+            throttlePause = { clock = 50_000L }
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected BootstrapPending")
+        } catch (_: BootstrapPending) { }
+        assertEquals(0, sends)
+        assertEquals(0, pollsBeforeExpiry)
+    }
 }

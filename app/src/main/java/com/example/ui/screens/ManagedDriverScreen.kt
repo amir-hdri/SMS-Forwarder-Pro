@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,6 +82,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.ForwardConfig
+import com.example.enrollment.DriverActivationStage
 import com.example.network.BarProContract
 import com.example.ui.theme.BarProAmber
 import com.example.ui.theme.BarProAmberBg
@@ -124,7 +126,8 @@ fun ManagedDriverScreen(
     activationState: DriverActivationUiState? = null,
     onActivateDriver: ((phone: String) -> Unit)? = null,
     onActivateDriverWithName: ((phone: String, fullName: String) -> Unit)? = null,
-    onResetActivation: (() -> Unit)? = null
+    onResetActivation: (() -> Unit)? = null,
+    onRefreshHealth: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -174,6 +177,7 @@ fun ManagedDriverScreen(
         }
     }
     val effectiveOnReset: () -> Unit = onResetActivation ?: { resolvedVm?.resetDriverActivation() }
+    val effectiveOnRefreshHealth: () -> Unit = onRefreshHealth ?: { resolvedVm?.refreshDriverHealthAndStage() }
 
     val isEnrolled = config.driverPhone.isNotBlank() && config.setupCompleted
 
@@ -246,6 +250,8 @@ fun ManagedDriverScreen(
                 // =================================================================
                 // ONBOARDING VIEW (UNCONFIGURED / NEW INSTALL)
                 // =================================================================
+
+                ActivationStageCard(state = effectiveActivationState)
 
                 // 1. Runtime Permissions Banner Card
                 Card(
@@ -828,13 +834,24 @@ fun ManagedDriverScreen(
                                 }
                             }
 
-                            // Active Status Badge
+                            // Active / Health Stage Badge
+                            val (badgeLabel, badgeFg, badgeBg) = stageBadgeVisuals(
+                                stage = if (!config.isMasterEnabled || !config.userConsentGiven) {
+                                    DriverActivationStage.EXPLICIT_STOP
+                                } else if (effectiveActivationState.stage == DriverActivationStage.UNOBSERVED) {
+                                    DriverActivationStage.GRANT_WITHOUT_HEALTH
+                                } else {
+                                    effectiveActivationState.stage
+                                }
+                            )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(BarProEmeraldBg)
-                                    .border(1.dp, BarProEmerald.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    .background(badgeBg)
+                                    .border(1.dp, badgeFg.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("activation_stage_badge")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -844,11 +861,11 @@ fun ManagedDriverScreen(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(BarProEmerald)
+                                            .background(badgeFg)
                                     )
                                     Text(
-                                        text = "هویت ذخیره شده",
-                                        color = BarProEmerald,
+                                        text = badgeLabel,
+                                        color = badgeFg,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
@@ -856,7 +873,26 @@ fun ManagedDriverScreen(
                             }
                         }
 
-
+                        ActivationStageCard(
+                            state = effectiveActivationState.let { current ->
+                                if (!config.isMasterEnabled || !config.userConsentGiven) {
+                                    current.copy(
+                                        stage = DriverActivationStage.EXPLICIT_STOP,
+                                        stageTitle = "ارسال خودکار متوقف شده است",
+                                        stageDetail = "پروفایل خصوصی حفظ شده، اما ارسال پیامک به درخواست کاربر خاموش است و تا روشن شدن دوباره فعال نمی‌شود."
+                                    )
+                                } else if (current.stage == DriverActivationStage.UNOBSERVED) {
+                                    current.copy(
+                                        stage = DriverActivationStage.GRANT_WITHOUT_HEALTH,
+                                        stageTitle = "مجوز دریافت شد؛ در انتظار تأیید سلامت",
+                                        stageDetail = "پروفایل راننده ذخیره شده است، اما هنوز رسید سلامت تازه از سرور ثبت نشده است."
+                                    )
+                                } else {
+                                    current
+                                }
+                            },
+                            onRefreshHealth = if (config.isMasterEnabled && config.userConsentGiven) effectiveOnRefreshHealth else null
+                        )
                     }
                 }
 
@@ -984,6 +1020,131 @@ fun ManagedDriverScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+internal fun stageBadgeVisuals(stage: DriverActivationStage): Triple<String, androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> =
+    when (stage) {
+        DriverActivationStage.READY -> Triple("فعال و آماده", BarProEmerald, BarProEmeraldBg)
+        DriverActivationStage.GRANT_WITHOUT_HEALTH -> Triple("در انتظار تأیید سلامت", BarProAmber, BarProAmberBg)
+        DriverActivationStage.STALE -> Triple("سلامت قدیمی / قطع", BarProRose, BarProRoseBg)
+        DriverActivationStage.EXPLICIT_STOP -> Triple("متوقف‌شده", BarProAmber, BarProAmberBg)
+        DriverActivationStage.PENDING_HUB_PROOF -> Triple("در انتظار تأیید هاب", BarProCyan, BarProSurfaceSubtle)
+        DriverActivationStage.THROTTLED_OR_UNAVAILABLE -> Triple("محدودیت موقت / اختلال", BarProAmber, BarProAmberBg)
+        DriverActivationStage.UNMATCHED_REGISTRATION -> Triple("عدم تطابق ثبت‌نام", BarProRose, BarProRoseBg)
+        DriverActivationStage.UNOBSERVED -> Triple("بدون مشاهده سرور", BarProTextMuted, BarProSurfaceSubtle)
+    }
+
+private fun formatElapsedDuration(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    return if (safe < 1000L) "${safe}ms" else "${safe / 1000}s"
+}
+
+@Composable
+private fun ActivationStageCard(
+    state: DriverActivationUiState,
+    onRefreshHealth: (() -> Unit)? = null
+) {
+    val (badgeLabel, fgColor, bgColor) = stageBadgeVisuals(state.stage)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("activation_stage_card"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = BarProSurfaceElevated),
+        border = CardDefaults.outlinedCardBorder().copy(
+            brush = androidx.compose.ui.graphics.SolidColor(fgColor.copy(alpha = 0.45f))
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = state.stageTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("activation_stage_title")
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(bgColor)
+                        .border(1.dp, fgColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = fgColor
+                    )
+                }
+            }
+            Text(
+                text = state.stageDetail,
+                style = MaterialTheme.typography.bodySmall,
+                color = BarProTextSecondary,
+                lineHeight = 18.sp,
+                modifier = Modifier.testTag("activation_stage_detail")
+            )
+            val timingParts = buildList {
+                val attempt = state.firstAttemptAtMs
+                val grant = state.grantAppliedAtMs
+                val handoff = state.firstHealthHandoffAtMs
+                val receipt = state.firstHealthReceiptAtMs
+                if (attempt != null && grant != null && grant >= attempt) {
+                    add("شروع تا مجوز: ${formatElapsedDuration(grant - attempt)}")
+                }
+                if (grant != null && handoff != null && handoff >= grant) {
+                    add("مجوز تا ارسال سلامت: ${formatElapsedDuration(handoff - grant)}")
+                }
+                if (handoff != null && receipt != null && receipt >= handoff) {
+                    add("ارسال تا رسید سرور: ${formatElapsedDuration(receipt - handoff)}")
+                }
+                if (state.throttledUntilMs != null) {
+                    add("در انتظار پایان محدودیت نرخ سرور")
+                }
+            }
+            if (timingParts.isNotEmpty()) {
+                Text(
+                    text = timingParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BarProTextMuted,
+                    modifier = Modifier.testTag("activation_stage_timings")
+                )
+            }
+            if (onRefreshHealth != null) {
+                OutlinedButton(
+                    onClick = onRefreshHealth,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 38.dp)
+                        .testTag("btn_refresh_driver_health"),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BarProCyan),
+                    border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
+                        brush = androidx.compose.ui.graphics.SolidColor(BarProCyan.copy(alpha = 0.5f))
+                    )
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("بررسی و ثبت سلامت سرور", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

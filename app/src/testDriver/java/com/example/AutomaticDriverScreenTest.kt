@@ -2,6 +2,9 @@ package com.example
 
 import android.Manifest
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
@@ -148,5 +151,79 @@ class AutomaticDriverScreenTest {
         compose.onNodeWithTag("activation_error_card").performScrollTo().assertExists()
         compose.onNodeWithTag("btn_error_sim_permissions").performScrollTo().assertExists()
         compose.onNodeWithTag("btn_request_sim_permissions").performScrollTo().assertExists()
+    }
+
+    @Test fun activationStageCardRendersEachStageWithoutExtraInputs() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+        val cases = listOf(
+            com.example.enrollment.DriverActivationStage.UNOBSERVED to "هنوز فعال‌سازی ثبت نشده است",
+            com.example.enrollment.DriverActivationStage.PENDING_HUB_PROOF to "در انتظار تأیید پیامک توسط هاب",
+            com.example.enrollment.DriverActivationStage.THROTTLED_OR_UNAVAILABLE to "محدودیت موقت سرور",
+            com.example.enrollment.DriverActivationStage.UNMATCHED_REGISTRATION to "شماره یا نام با ناوگان مطابقت ندارد",
+            com.example.enrollment.DriverActivationStage.EXPLICIT_STOP to "فعال‌سازی به درخواست کاربر متوقف شد",
+            com.example.enrollment.DriverActivationStage.GRANT_WITHOUT_HEALTH to "مجوز دریافت شد؛ در انتظار تکمیل"
+        )
+        var currentState by mutableStateOf(DriverActivationUiState())
+        compose.setContent {
+            MaterialTheme {
+                ManagedDriverScreen(ForwardConfig(), {}, {}, {}, activationState = currentState)
+            }
+        }
+        for ((stage, title) in cases) {
+            currentState = DriverActivationUiState(
+                stage = stage,
+                stageTitle = title,
+                stageDetail = "توضیح مرحله $stage",
+                firstAttemptAtMs = 1_000L,
+                grantAppliedAtMs = if (stage == com.example.enrollment.DriverActivationStage.GRANT_WITHOUT_HEALTH) 2_500L else null
+            )
+            compose.waitForIdle()
+            compose.onNodeWithTag("activation_stage_card").performScrollTo().assertExists()
+            compose.onNodeWithTag("activation_stage_title").assertTextContains(title)
+            compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).assertCountEquals(2)
+        }
+    }
+
+    @Test fun enrolledDriverShowsHealthStageAndRefreshAction() {
+        var refreshClicks = 0
+        val enrolled = ForwardConfig(
+            driverPhone = "09120000001",
+            driverFullName = "راننده نمونه",
+            setupCompleted = true,
+            isMasterEnabled = true,
+            userConsentGiven = true
+        )
+        compose.setContent {
+            MaterialTheme {
+                ManagedDriverScreen(
+                    enrolled,
+                    {},
+                    {},
+                    {},
+                    activationState = DriverActivationUiState(
+                        stage = com.example.enrollment.DriverActivationStage.READY,
+                        stageTitle = "فعال و آماده دریافت کد",
+                        stageDetail = "گزارش سلامت ثبت شده است.",
+                        firstAttemptAtMs = 1_000L,
+                        grantAppliedAtMs = 2_000L,
+                        firstHealthHandoffAtMs = 2_100L,
+                        firstHealthReceiptAtMs = 2_400L
+                    ),
+                    onRefreshHealth = { refreshClicks++ }
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("activation_stage_badge").assertTextContains("فعال و آماده")
+        compose.onNodeWithTag("activation_stage_timings").assertExists()
+        compose.onNodeWithTag("btn_refresh_driver_health").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, refreshClicks)
+        compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).assertCountEquals(0)
     }
 }

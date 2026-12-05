@@ -5,10 +5,13 @@ import com.example.BuildConfig
 import com.example.crypto.SecureStorageManager
 import com.example.data.model.ForwardConfig
 import com.example.data.repository.SmsForwardRepository
+import com.example.network.ServerHealthMonitor
+import com.example.network.ServerHealthStatus
 import com.example.utils.PermissionHelper
 import com.example.utils.SmsParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
@@ -24,7 +27,17 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     private val baseHttp by lazy { okhttp3.OkHttpClient() }
     private val client by lazy { BootstrapClient(server, baseHttp) }
     private val preferences = context.getSharedPreferences(IDENTITY_STORE, Context.MODE_PRIVATE)
+    internal val stageStore = DriverActivationStageStore(context)
     val progress = MutableStateFlow<String?>(null)
+    private val mutableStageSnapshot = MutableStateFlow(
+        stageStore.deriveSnapshot(
+            config = ForwardConfig(),
+            healthState = ServerHealthMonitor.healthState.value,
+            enrollmentStatus = EnrollmentStatus.IDLE,
+            activationStopped = isActivationStopped(context)
+        )
+    )
+    val stageSnapshot = mutableStageSnapshot.asStateFlow()
     private val automaticLock = Mutex()
 
     private suspend fun <T> withEgressClient(block: suspend (BootstrapClient) -> T): T {
@@ -52,6 +65,50 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     private suspend fun poll(nonce: String, deviceId: String, signature: String): org.json.JSONObject =
         withEgressClient { it.poll(nonce, deviceId, signature) }
 
+    private fun handleBootstrapEvent(event: BootstrapEvent) {
+        val nowMs = System.currentTimeMillis()
+        when (event) {
+            is BootstrapEvent.ChallengeStarted -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.PENDING_HUB_PROOF,
+                    lastFailureCategory = null,
+                    firstAttemptAtMs = it.firstAttemptAtMs ?: nowMs,
+                    retryDeadlineMs = event.expiresAtMs,
+                    throttledUntilMs = null
+                )
+            }
+            is BootstrapEvent.SmsDispatched -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.PENDING_HUB_PROOF,
+                    smsDispatchedAtMs = it.smsDispatchedAtMs ?: event.atMs
+                )
+            }
+            is BootstrapEvent.Throttled -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.THROTTLED_OR_UNAVAILABLE,
+                    lastFailureCategory = "rate_limited",
+                    throttledUntilMs = event.untilMs
+                )
+            }
+            is BootstrapEvent.TransientFailure -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.THROTTLED_OR_UNAVAILABLE,
+                    lastFailureCategory = "network_unavailable",
+                    lastMessage = DriverActivationStageStore.sanitizeMessageForStage(event.message)
+                )
+            }
+            is BootstrapEvent.GrantReceived -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.GRANT_WITHOUT_HEALTH,
+                    lastFailureCategory = null,
+                    throttledUntilMs = null,
+                    grantAppliedAtMs = it.grantAppliedAtMs ?: event.atMs
+                )
+            }
+        }
+        refreshStageSnapshotNonBlocking()
+    }
+
     val bootstrap: BootstrapCoordinator by lazy { BootstrapCoordinator(server, DeviceBootstrapKey(),
         challenge = ::challenge, poll = ::poll,
         stage = { value -> enrollment.withActiveOperation { storage.savePendingBootstrap(value) } },
@@ -59,7 +116,8 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         permissionsGranted = { PermissionHelper.areForwardingPermissionsGranted(context) },
         sendSms = { number, nonce, phone -> enrollment.withActiveOperation { BootstrapSms.send(context, number, nonce, phone) } },
         progress = { value -> enrollment.withActiveOperation { progress.value = value } },
-        smsState = { nonce -> enrollment.withActiveOperation { BootstrapSmsDispatch.state(context, nonce) } }) }
+        smsState = { nonce -> enrollment.withActiveOperation { BootstrapSmsDispatch.state(context, nonce) } },
+        onEvent = { event -> enrollment.withActiveOperation { handleBootstrapEvent(event) } }) }
     val enrollment: EnrollmentManager = EnrollmentManager(defaultEndpoint, BuildConfig.APP_ROLE,
         deviceId = ::deviceId, redeem = { link, id -> EnrollmentClient().redeem(link, id) },
         getConfig = repository::getConfig, saveConfig = repository::saveConfig,
@@ -69,12 +127,37 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         bootstrap = { phone, id -> bootstrap.start(phone, id) })
 
     private suspend fun onActivated() {
+        val nowMs = System.currentTimeMillis()
+        stageStore.updateTrace {
+            it.copy(
+                lastStage = DriverActivationStage.GRANT_WITHOUT_HEALTH,
+                lastFailureCategory = null,
+                lastMessage = null,
+                throttledUntilMs = null,
+                grantAppliedAtMs = it.grantAppliedAtMs ?: nowMs
+            )
+        }
         enrollment.withActiveOperation {
             com.example.service.HeartbeatAlarmManager.scheduleNext(context, 5)
             runCatching { com.example.service.MaintenanceWorker.schedule(context) }
             runCatching { com.example.service.SmsForwarderService.startService(context) }
         }
         repository.performHeartbeatAndCommandPoll()
+        val handoffAt = System.currentTimeMillis()
+        stageStore.updateTrace {
+            it.copy(firstHealthHandoffAtMs = it.firstHealthHandoffAtMs ?: handoffAt)
+        }
+        val health = runCatching { repository.performAuthenticatedDriverHealthCheck(context) }.getOrNull()
+        if (health != null && health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
+            stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.READY,
+                    firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
+                    lastHealthObservedAtMs = health.lastSuccessTimestamp
+                )
+            }
+        }
+        refreshStageSnapshot()
     }
 
     private fun deviceId(): String = preferences.getString("enrollment_device_id", null)
@@ -106,13 +189,31 @@ class DriverActivationRuntime private constructor(private val context: Context) 
             }
             // This is a request constraint, not a proved profile field. It survives a settings trip/restart.
             storage.savePendingBootstrap(requireNotNull(pending).put("requested_name", driverFullName.trim()).toString())
+            val attemptStart = System.currentTimeMillis()
+            stageStore.updateTrace { current ->
+                val sameChallenge = pending.has("nonce")
+                current.copy(
+                    lastStage = DriverActivationStage.PENDING_HUB_PROOF,
+                    lastFailureCategory = null,
+                    lastMessage = null,
+                    firstAttemptAtMs = if (sameChallenge) (current.firstAttemptAtMs ?: attemptStart) else attemptStart,
+                    smsDispatchedAtMs = if (sameChallenge) current.smsDispatchedAtMs else null,
+                    grantAppliedAtMs = if (sameChallenge) current.grantAppliedAtMs else null,
+                    firstHealthHandoffAtMs = if (sameChallenge) current.firstHealthHandoffAtMs else null,
+                    firstHealthReceiptAtMs = if (sameChallenge) current.firstHealthReceiptAtMs else null,
+                    throttledUntilMs = pending.optLong("throttled_until", 0L).takeIf { it > 0L },
+                    retryDeadlineMs = pending.optLong("expires_at", 0L).takeIf { it > 0L }
+                )
+            }
             check(preferences.edit().putBoolean(STOPPED, false).commit())
+            refreshStageSnapshotNonBlocking()
         }
         DriverBootstrapWorker.cancel(context)
         try {
             automaticLock.withLock {
                 enrollment.withGeneration(expected) { Unit }
                 enrollment.resolveDriverConfiguration(phone, driverName = driverFullName.trim())
+                recordEnrollmentOutcome(expected)
                 finishActivation(expected)
             }
         } finally {
@@ -154,6 +255,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
                 enrollment.withGeneration(expected) { Unit }
                 if (selected != null) enrollment.resolveDriverConfiguration(selected.getString("phone"))
                 else enrollment.receive(value)
+                recordEnrollmentOutcome(expected)
                 val current = if (enrollment.status.value == EnrollmentStatus.IDLE && recoverWorkingProfile)
                     repository.getConfig() else null
                 enrollment.withGeneration(expected) {
@@ -182,6 +284,16 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     suspend fun reset() = enrollment.reset(onRevoked = {
         progress.value = null
         check(preferences.edit().putBoolean(STOPPED, true).commit())
+        stageStore.updateTrace {
+            it.copy(
+                lastStage = DriverActivationStage.EXPLICIT_STOP,
+                lastFailureCategory = null,
+                lastMessage = null,
+                throttledUntilMs = null,
+                retryDeadlineMs = null
+            )
+        }
+        refreshStageSnapshotNonBlocking()
         DriverBootstrapWorker.cancel(context)
     }, onReset = {
         cancelBootstrapCallbacks()
@@ -195,6 +307,15 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         enrollment.withGeneration(expected) {
             check(preferences.edit().putBoolean(STOPPED, true).commit())
             progress.value = null
+            stageStore.updateTrace {
+                it.copy(
+                    lastStage = DriverActivationStage.EXPLICIT_STOP,
+                    lastFailureCategory = null,
+                    lastMessage = null,
+                    throttledUntilMs = null
+                )
+            }
+            refreshStageSnapshotNonBlocking()
             DriverBootstrapWorker.cancel(context)
             cancelBootstrapCallbacks()
         }
@@ -220,16 +341,108 @@ class DriverActivationRuntime private constructor(private val context: Context) 
                 require(phone.isEmpty() || phone.matches(Regex("09[0-9]{9}"))) { "Invalid pending activation identity" }
                 require(pending.getString("device_id") == deviceId()) { "Pending activation device changed" }
                 enrollment.resolveDriverConfiguration(phone, driverName = pending.optString("requested_name", ""))
+                recordEnrollmentOutcome(expected)
             } else if (EnrollmentContract.isEnrolledDriver(current)) {
                 // A retained grant cannot undo a later explicit forwarding/consent stop.
                 if (!current.isMasterEnabled || !current.userConsentGiven) return@withLock
                 enrollment.resolveDriverConfiguration("")
+                recordEnrollmentOutcome(expected)
                 enrollment.withGeneration(expected) { storage.savePendingEnrollment(null) }
             } else if (storage.getPendingEnrollment() != null) {
                 enrollment.resume()
+                recordEnrollmentOutcome(expected)
             } else return@withLock
             finishActivation(expected)
         }
+    }
+
+    private fun recordEnrollmentOutcome(expected: Long) = enrollment.withGeneration(expected) {
+        val status = enrollment.status.value
+        val message = enrollment.errorMessage.value
+        val sanitized = DriverActivationStageStore.sanitizeMessageForStage(message)
+        when (status) {
+            EnrollmentStatus.FAILED -> {
+                val isRateLimited = message.orEmpty().contains("محدود") ||
+                    (storage.getPendingBootstrap()?.let { runCatching { JSONObject(it).optLong("throttled_until", 0L) }.getOrNull() } ?: 0L) > System.currentTimeMillis()
+                val isPendingProof = message.orEmpty().contains("تأیید پیامک توسط هاب")
+                val stage = when {
+                    !enrollment.failureRetryable -> DriverActivationStage.UNMATCHED_REGISTRATION
+                    isRateLimited -> DriverActivationStage.THROTTLED_OR_UNAVAILABLE
+                    isPendingProof -> DriverActivationStage.PENDING_HUB_PROOF
+                    else -> DriverActivationStage.THROTTLED_OR_UNAVAILABLE
+                }
+                val category = when {
+                    !enrollment.failureRetryable -> "unmatched_registration"
+                    isRateLimited -> "rate_limited"
+                    isPendingProof -> "hub_proof_pending"
+                    else -> "network_unavailable"
+                }
+                stageStore.updateTrace {
+                    it.copy(lastStage = stage, lastFailureCategory = category, lastMessage = sanitized)
+                }
+            }
+            EnrollmentStatus.NEEDS_PERMISSIONS -> stageStore.updateTrace {
+                it.copy(
+                    lastStage = if (storage.getPendingEnrollment() != null) DriverActivationStage.GRANT_WITHOUT_HEALTH else DriverActivationStage.PENDING_HUB_PROOF,
+                    lastFailureCategory = "permissions_required",
+                    lastMessage = sanitized
+                )
+            }
+            EnrollmentStatus.ACTIVE -> {
+                val health = ServerHealthMonitor.healthState.value
+                if (health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
+                    stageStore.updateTrace {
+                        it.copy(
+                            lastStage = DriverActivationStage.READY,
+                            lastFailureCategory = null,
+                            lastMessage = null,
+                            firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
+                            lastHealthObservedAtMs = health.lastSuccessTimestamp
+                        )
+                    }
+                }
+            }
+            else -> Unit
+        }
+        refreshStageSnapshotNonBlocking()
+    }
+
+    suspend fun refreshStageSnapshot(configOverride: ForwardConfig? = null): DriverActivationSnapshot {
+        val config = configOverride ?: runCatching { repository.getConfig() }.getOrDefault(ForwardConfig())
+        return refreshStageSnapshotNonBlocking(config)
+    }
+
+    fun refreshStageSnapshotNonBlocking(config: ForwardConfig = ForwardConfig()): DriverActivationSnapshot {
+        val pendingBootstrap = runCatching { storage.getPendingBootstrap() }.getOrNull()
+        val pendingEnrollment = runCatching { storage.getPendingEnrollment() }.getOrNull()
+        val nonce = pendingBootstrap?.let { runCatching { JSONObject(it).optString("nonce") }.getOrNull() }?.takeIf { it.isNotBlank() }
+        val smsAttempt = nonce?.let { runCatching { BootstrapSmsDispatch.state(context, it) }.getOrNull() }
+        val health = ServerHealthMonitor.healthState.value
+        if (health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
+            val trace = stageStore.loadTrace()
+            if ((trace.lastHealthObservedAtMs ?: 0L) < health.lastSuccessTimestamp) {
+                stageStore.updateTrace {
+                    it.copy(
+                        lastStage = DriverActivationStage.READY,
+                        firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
+                        lastHealthObservedAtMs = health.lastSuccessTimestamp
+                    )
+                }
+            }
+        }
+        val snapshot = stageStore.deriveSnapshot(
+            config = config,
+            healthState = health,
+            enrollmentStatus = enrollment.status.value,
+            errorMessage = enrollment.errorMessage.value,
+            progressMessage = progress.value,
+            pendingBootstrapJson = pendingBootstrap,
+            pendingEnrollmentJson = pendingEnrollment,
+            smsAttemptState = smsAttempt,
+            activationStopped = isActivationStopped(context)
+        )
+        mutableStageSnapshot.value = snapshot
+        return snapshot
     }
 
     private fun finishActivation(expected: Long) = enrollment.withGeneration(expected) {
@@ -239,6 +452,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
             storage.saveBootstrapSmsAttempt(null)
         }
         progress.value = null
+        refreshStageSnapshotNonBlocking()
     }
 
     private fun recoverAfterForeground(expected: Long) {
