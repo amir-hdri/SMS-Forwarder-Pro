@@ -5,11 +5,9 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.crypto.SecureStorageManager
 import com.example.data.local.AppDatabase
 import com.example.data.model.ForwardConfig
 import com.example.data.repository.SmsForwardRepository
-import com.example.enrollment.DriverActivationRuntime
 import com.example.enrollment.DriverActivationStage
 import com.example.enrollment.DriverActivationStageStore
 import com.example.enrollment.EnrollmentCredentials
@@ -24,7 +22,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -247,5 +244,34 @@ class DriverActivationStageTest {
             serverThread.join(1000)
             db.close()
         }
+    }
+
+    @Test fun unmatchedRegistrationIsNotShadowedByStopAfterActivateAttemptAndResetClearsPriorHealth() {
+        val store = DriverActivationStageStore(context) { clock }
+        store.updateTrace {
+            it.copy(
+                lastStage = DriverActivationStage.UNMATCHED_REGISTRATION,
+                lastFailureCategory = "unmatched_registration",
+                firstAttemptAtMs = clock - 1_000L,
+                lastMessage = DriverActivationStageStore.sanitizeMessageForStage(
+                    "شماره +989120000001 با توکن AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_- رد شد"
+                )
+            )
+        }
+        val unmatchedEvenWhenStopped = store.deriveSnapshot(
+            ForwardConfig(),
+            ServerHealthState(),
+            EnrollmentStatus.FAILED,
+            activationStopped = true
+        )
+        assertEquals(DriverActivationStage.UNMATCHED_REGISTRATION, unmatchedEvenWhenStopped.stage)
+        assertFalse(unmatchedEvenWhenStopped.detail.contains("9120000001"))
+        assertFalse(unmatchedEvenWhenStopped.detail.contains("AbCdEfGh"))
+
+        ServerHealthMonitor.recordSuccess(context, "https://fleet.example.test/api/v1/otp/sms-forwarder/09120000001")
+        assertEquals(ServerHealthStatus.CONNECTED, ServerHealthMonitor.healthState.value.status)
+        ServerHealthMonitor.reset()
+        assertEquals(ServerHealthStatus.UNKNOWN, ServerHealthMonitor.healthState.value.status)
+        assertEquals(0L, ServerHealthMonitor.healthState.value.lastSuccessTimestamp)
     }
 }

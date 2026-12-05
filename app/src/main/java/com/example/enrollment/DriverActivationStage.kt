@@ -168,7 +168,7 @@ internal class DriverActivationStageStore(
                 )
             }
             if (latestSuccess > 0L) {
-                return if (moment - latestSuccess < HEARTBEAT_STALE_MS) {
+                return if (moment - latestSuccess in 0 until HEARTBEAT_STALE_MS) {
                     snapshot(
                         DriverActivationStage.READY,
                         "فعال و آماده دریافت کد",
@@ -201,7 +201,7 @@ internal class DriverActivationStageStore(
             )
         }
 
-        if (activationStopped && (trace.lastStage == DriverActivationStage.EXPLICIT_STOP || trace.firstAttemptAtMs != null)) {
+        if (activationStopped && trace.lastStage == DriverActivationStage.EXPLICIT_STOP) {
             return snapshot(
                 DriverActivationStage.EXPLICIT_STOP,
                 "فعال‌سازی به درخواست کاربر متوقف شد",
@@ -258,8 +258,14 @@ internal class DriverActivationStageStore(
             )
         }
 
-        if (trace.lastFailureCategory in setOf("rate_limited", "network_unavailable") ||
-            trace.lastStage == DriverActivationStage.THROTTLED_OR_UNAVAILABLE
+        val rateLimitExpired = trace.lastFailureCategory == "rate_limited" &&
+            pendingBootstrap == null &&
+            trace.throttledUntilMs != null &&
+            moment >= trace.throttledUntilMs
+
+        if (!rateLimitExpired &&
+            (trace.lastFailureCategory in setOf("rate_limited", "network_unavailable") ||
+                trace.lastStage == DriverActivationStage.THROTTLED_OR_UNAVAILABLE)
         ) {
             return snapshot(
                 DriverActivationStage.THROTTLED_OR_UNAVAILABLE,
@@ -298,10 +304,10 @@ internal class DriverActivationStageStore(
 
         internal fun sanitizeMessageForStage(message: String?): String? {
             if (message.isNullOrBlank()) return null
-            // Strip any accidental phone digits or hex/base64 tokens before persisting stage prose.
+            // Strip any accidental phone digits or hex/base64url tokens before persisting stage prose.
             return message
-                .replace(Regex("09[0-9]{9}"), "[phone]")
-                .replace(Regex("[A-Fa-f0-9]{32,}"), "[token]")
+                .replace(Regex("(?:\\+98|0)9[0-9]{9}"), "[phone]")
+                .replace(Regex("[A-Za-z0-9_-]{32,}"), "[token]")
                 .take(240)
         }
     }

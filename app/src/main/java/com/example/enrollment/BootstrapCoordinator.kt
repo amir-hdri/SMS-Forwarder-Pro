@@ -57,6 +57,13 @@ class BootstrapCoordinator(
         if (!permissionsGranted()) throw BootstrapNeedsPermissions()
         val publicKey = key.publicKey()
         if (!pending.has("nonce")) {
+            val preChallengeThrottle = pending.optLong("throttled_until", 0L)
+            if (now() < preChallengeThrottle) {
+                onEvent(BootstrapEvent.Throttled(preChallengeThrottle))
+                progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از پایان وقفه ادامه می‌یابد.")
+                throttlePause()
+                if (now() < preChallengeThrottle) throw BootstrapPending()
+            }
             progress("در حال دریافت درخواست تأیید سیم‌کارت…")
             val response = try {
                 challenge(normalized, deviceId, publicKey)

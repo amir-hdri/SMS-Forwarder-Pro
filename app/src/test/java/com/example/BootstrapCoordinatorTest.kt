@@ -236,4 +236,41 @@ class BootstrapCoordinatorTest {
         assertEquals(0, sends)
         assertEquals(0, pollsBeforeExpiry)
     }
+
+    @Test fun challengeRateLimitWaitsWithoutHammeringChallengeEndpoint() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var clock = 10_000L
+        var staged: String? = null
+        var challengeCalls = 0
+        val events = mutableListOf<BootstrapEvent>()
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ ->
+                challengeCalls++
+                throw BootstrapHttpException(429, "rate_limited")
+            },
+            poll = { _, _, _ -> error("No nonce yet") },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> true },
+            now = { clock },
+            throttlePause = { /* Do not advance clock past throttle window on immediate retry */ },
+            onEvent = { events.add(it) }
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected 429")
+        } catch (error: BootstrapHttpException) {
+            assertEquals(429, error.code)
+        }
+        assertEquals(1, challengeCalls)
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected BootstrapPending while pre-challenge throttle active")
+        } catch (_: BootstrapPending) { }
+        assertEquals(1, challengeCalls)
+        assertTrue(events.count { it is BootstrapEvent.Throttled } >= 2)
+    }
 }

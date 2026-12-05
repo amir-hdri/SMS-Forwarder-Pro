@@ -262,7 +262,10 @@ class SmsForwardRepository(
             if (egress != null) {
                 return@withContext egress.use { session ->
                     requireTransmissionAuthority(config, timestamp)
-                    ServerHealthMonitor.performHealthPing(context, config, client, session.bind(guarded))
+                    val boundClient = session.bind(guarded).newBuilder()
+                        .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
+                        .build()
+                    ServerHealthMonitor.performHealthPing(context, config, client, boundClient)
                 }
             }
         }

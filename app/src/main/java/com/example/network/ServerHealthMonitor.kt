@@ -47,6 +47,10 @@ object ServerHealthMonitor {
     private var periodicJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO)
 
+    internal fun reset() {
+        _healthState.value = ServerHealthState()
+    }
+
     fun recordSuccess(context: Context?, endpointUrl: String, latencyMs: Long = 0L) {
         val currentState = _healthState.value
         val wasAlertActive = currentState.isAlertActive
