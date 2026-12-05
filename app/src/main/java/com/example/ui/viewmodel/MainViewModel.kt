@@ -8,7 +8,6 @@ import com.example.crypto.CryptoEngine
 import com.example.data.model.AuthType
 import com.example.data.model.FilterRule
 import com.example.data.model.ForwardConfig
-import com.example.data.model.ForwardFilterMode
 import com.example.data.model.ForwardLog
 import com.example.data.model.ForwardStatus
 import com.example.data.model.MatchType
@@ -87,10 +86,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_secureStorageError.value != null) return
         if (rawPhone.isBlank()) {
             activationRuntime.progress.value = "در انتظار اینترنت اولیه و تأیید واقعی سیم‌کارت…"
-            _driverActivationState.value = DriverActivationUiState(
-                isLoading = true,
-                progressMessage = "در حال شناسایی و تأیید خودکار سیم‌کارت…"
-            )
+            _driverActivationState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    successMessage = null,
+                    progressMessage = "در حال شناسایی و تأیید خودکار سیم‌کارت…"
+                )
+            }
             driverActivationJob?.cancel()
             driverActivationJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 try {
@@ -99,33 +102,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         com.example.enrollment.EnrollmentStatus.ACTIVE -> {
                             com.example.crypto.SecureStorageManager.getInstance(getApplication()).savePendingBootstrap(null)
                             val resolvedName = repository.getConfig().driverFullName.ifBlank { repository.getConfig().driverPhone }
-                            _driverActivationState.value = DriverActivationUiState(
-                                isLoading = false,
-                                successMessage = "فعال‌سازی با موفقیت انجام شد.",
-                                resolvedDriverName = resolvedName
-                            )
+                            _driverActivationState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    errorMessage = null,
+                                    progressMessage = null,
+                                    successMessage = "فعال‌سازی با موفقیت انجام شد.",
+                                    resolvedDriverName = resolvedName
+                                )
+                            }
                         }
                         com.example.enrollment.EnrollmentStatus.NEEDS_PERMISSIONS -> {
-                            _driverActivationState.value = DriverActivationUiState(
-                                isLoading = false,
-                                errorMessage = "برای تکمیل فعال‌سازی، مجوزهای پیامک را تأیید کنید."
-                            )
+                            _driverActivationState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    progressMessage = null,
+                                    errorMessage = "برای تکمیل فعال‌سازی، مجوزهای پیامک را تأیید کنید."
+                                )
+                            }
                         }
                         else -> {
-                            _driverActivationState.value = DriverActivationUiState(
-                                isLoading = false,
-                                errorMessage = enrollment.errorMessage.value ?: "خطا در استعلام مشخصات راننده از سرور",
-                                needsSmsSelection = enrollment.needsSmsSelection.value
-                            )
+                            _driverActivationState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    progressMessage = null,
+                                    errorMessage = enrollment.errorMessage.value ?: "خطا در استعلام مشخصات راننده از سرور",
+                                    needsSmsSelection = enrollment.needsSmsSelection.value
+                                )
+                            }
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    _driverActivationState.value = DriverActivationUiState(
-                        isLoading = false,
-                        errorMessage = com.example.enrollment.EnrollmentManager.formatError(error, "خطا در فعال‌سازی خودکار سیم‌کارت")
-                    )
+                    _driverActivationState.update {
+                        it.copy(
+                            isLoading = false,
+                            progressMessage = null,
+                            errorMessage = com.example.enrollment.EnrollmentManager.formatError(error, "خطا در فعال‌سازی خودکار سیم‌کارت")
+                        )
+                    }
                 }
             }
             return
@@ -133,17 +149,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val cleanPhone = com.example.utils.SmsParser.normalizePhoneNumber(rawPhone).filter { it.isDigit() }
         if (!cleanPhone.matches(Regex("^09[0-9]{9}$"))) {
-            _driverActivationState.value = DriverActivationUiState(
-                errorMessage = "شماره موبایل وارد شده نامعتبر است (فرمت صحیح: 09xxxxxxxxx)"
-            )
+            _driverActivationState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "شماره موبایل وارد شده نامعتبر است (فرمت صحیح: 09xxxxxxxxx)"
+                )
+            }
             return
         }
 
-        _driverActivationState.value = DriverActivationUiState(
-            isLoading = true,
-            progressMessage = if (driverFullName.isNotBlank()) "در حال تأیید سیم‌کارت و تطبیق نام ثبت‌شده ناوگان…"
-                              else "در حال استعلام و فعال‌سازی شماره راننده…"
-        )
+        _driverActivationState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                successMessage = null,
+                progressMessage = if (driverFullName.isNotBlank()) "در حال تأیید سیم‌کارت و تطبیق نام ثبت‌شده ناوگان…"
+                                  else "در حال استعلام و فعال‌سازی شماره راننده…"
+            )
+        }
 
         driverActivationJob?.cancel()
         driverActivationJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -153,33 +176,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.enrollment.EnrollmentStatus.ACTIVE -> {
                         com.example.crypto.SecureStorageManager.getInstance(getApplication()).savePendingBootstrap(null)
                         val resolvedName = repository.getConfig().driverFullName.ifBlank { cleanPhone }
-                        _driverActivationState.value = DriverActivationUiState(
-                            isLoading = false,
-                            successMessage = "فعال‌سازی با موفقیت انجام شد.",
-                            resolvedDriverName = resolvedName
-                        )
+                        _driverActivationState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = null,
+                                progressMessage = null,
+                                successMessage = "فعال‌سازی با موفقیت انجام شد.",
+                                resolvedDriverName = resolvedName
+                            )
+                        }
                     }
                     com.example.enrollment.EnrollmentStatus.NEEDS_PERMISSIONS -> {
-                        _driverActivationState.value = DriverActivationUiState(
-                            isLoading = false,
-                            errorMessage = "برای تکمیل فعال‌سازی، مجوزهای پیامک را تأیید کنید."
-                        )
+                        _driverActivationState.update {
+                            it.copy(
+                                isLoading = false,
+                                progressMessage = null,
+                                errorMessage = "برای تکمیل فعال‌سازی، مجوزهای پیامک را تأیید کنید."
+                            )
+                        }
                     }
                     else -> {
-                        _driverActivationState.value = DriverActivationUiState(
-                            isLoading = false,
-                            errorMessage = enrollment.errorMessage.value ?: "خطا در استعلام مشخصات راننده از سرور",
-                            needsSmsSelection = enrollment.needsSmsSelection.value
-                        )
+                        _driverActivationState.update {
+                            it.copy(
+                                isLoading = false,
+                                progressMessage = null,
+                                errorMessage = enrollment.errorMessage.value ?: "خطا در استعلام مشخصات راننده از سرور",
+                                needsSmsSelection = enrollment.needsSmsSelection.value
+                            )
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _driverActivationState.value = DriverActivationUiState(
-                    isLoading = false,
-                    errorMessage = com.example.enrollment.EnrollmentManager.formatError(error, "خطا در برقراری ارتباط با سرور بارپرو")
-                )
+                _driverActivationState.update {
+                    it.copy(
+                        isLoading = false,
+                        progressMessage = null,
+                        errorMessage = com.example.enrollment.EnrollmentManager.formatError(error, "خطا در برقراری ارتباط با سرور بارپرو")
+                    )
+                }
             }
         }
     }
@@ -195,6 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
+                    activationRuntime.markHealthCheckHandoffIfPending()
                     repository.checkServerHealth(getApplication())
                 }
                 activationRuntime.refreshStageSnapshot()
@@ -263,6 +300,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 com.example.enrollment.DriverActivationStage.STALE
                             )
                         ) {
+                            activationRuntime.markHealthCheckHandoffIfPending()
                             runCatching { repository.performAuthenticatedDriverHealthCheck(getApplication()) }
                         }
                     }
@@ -464,24 +502,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
             viewModelScope.launch {
+                serverHealthState.collect { health ->
+                    if (health.status != com.example.network.ServerHealthStatus.UNKNOWN && _secureStorageError.value == null) {
+                        runCatching { activationRuntime.refreshStageSnapshotNonBlocking(lastReadableConfig.value) }
+                    }
+                }
+            }
+            viewModelScope.launch {
                 kotlinx.coroutines.flow.combine(
                     enrollment.status,
                     enrollment.errorMessage,
                     activationRuntime.progress,
                     enrollment.needsSmsSelection,
-                    activationRuntime.stageSnapshot,
-                    serverHealthState
+                    activationRuntime.stageSnapshot
                 ) { values ->
                     val status = values[0] as com.example.enrollment.EnrollmentStatus
                     val error = values[1] as String?
                     val progress = values[2] as String?
                     val selection = values[3] as Boolean
                     val snapshot = values[4] as com.example.enrollment.DriverActivationSnapshot
-                    val health = values[5] as com.example.network.ServerHealthState
-                    val refreshed = if (health.status != com.example.network.ServerHealthStatus.UNKNOWN) {
-                        runCatching { activationRuntime.refreshStageSnapshotNonBlocking(lastReadableConfig.value) }
-                            .getOrDefault(snapshot)
-                    } else snapshot
                     status to applyStageSnapshot(
                         DriverActivationUiState(
                             isLoading = status == com.example.enrollment.EnrollmentStatus.ACTIVATING,
@@ -489,7 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             progressMessage = progress.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVATING },
                             needsSmsSelection = selection
                         ),
-                        refreshed
+                        snapshot
                     )
                 }.collect { (status, state) ->
                     _driverActivationState.update { previous ->
@@ -527,7 +566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             driverActivationJob?.cancel()
             try { activationRuntime.stopPendingActivation() }
             catch (error: Exception) { showSecureStorageFailure(error) }
-            _driverActivationState.value = DriverActivationUiState()
+            _driverActivationState.update { it.copy(isLoading = false, errorMessage = null, progressMessage = null, successMessage = null) }
         }
         launchSecureAction {
             if (enabled && !com.example.utils.PermissionHelper.areForwardingPermissionsGranted(getApplication())) {
@@ -540,6 +579,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (enabled) {
+                if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
+                    activationRuntime.onUserEnabledForwarding()
+                }
                 com.example.service.HeartbeatAlarmManager.scheduleNext(getApplication(), updated.healthCheckIntervalMinutes)
                 runCatching { SmsForwarderService.startService(getApplication()) }
             } else {

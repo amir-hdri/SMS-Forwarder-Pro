@@ -29,6 +29,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     private val preferences = context.getSharedPreferences(IDENTITY_STORE, Context.MODE_PRIVATE)
     internal val stageStore = DriverActivationStageStore(context)
     val progress = MutableStateFlow<String?>(null)
+    @Volatile private var lastObservedConfig: ForwardConfig? = null
     private val mutableStageSnapshot = MutableStateFlow(
         stageStore.deriveSnapshot(
             config = ForwardConfig(),
@@ -190,8 +191,9 @@ class DriverActivationRuntime private constructor(private val context: Context) 
             // This is a request constraint, not a proved profile field. It survives a settings trip/restart.
             storage.savePendingBootstrap(requireNotNull(pending).put("requested_name", driverFullName.trim()).toString())
             val attemptStart = System.currentTimeMillis()
+            val sameChallenge = pending.has("nonce")
+            if (!sameChallenge) ServerHealthMonitor.reset()
             stageStore.updateTrace { current ->
-                val sameChallenge = pending.has("nonce")
                 current.copy(
                     lastStage = DriverActivationStage.PENDING_HUB_PROOF,
                     lastFailureCategory = null,
@@ -201,6 +203,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
                     grantAppliedAtMs = if (sameChallenge) current.grantAppliedAtMs else null,
                     firstHealthHandoffAtMs = if (sameChallenge) current.firstHealthHandoffAtMs else null,
                     firstHealthReceiptAtMs = if (sameChallenge) current.firstHealthReceiptAtMs else null,
+                    lastHealthObservedAtMs = if (sameChallenge) current.lastHealthObservedAtMs else null,
                     throttledUntilMs = pending.optLong("throttled_until", 0L).takeIf { it > 0L },
                     retryDeadlineMs = pending.optLong("expires_at", 0L).takeIf { it > 0L }
                 )
@@ -284,11 +287,16 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     suspend fun reset() = enrollment.reset(onRevoked = {
         progress.value = null
         check(preferences.edit().putBoolean(STOPPED, true).commit())
+        ServerHealthMonitor.reset()
         stageStore.updateTrace {
             it.copy(
                 lastStage = DriverActivationStage.EXPLICIT_STOP,
                 lastFailureCategory = null,
                 lastMessage = null,
+                grantAppliedAtMs = null,
+                firstHealthHandoffAtMs = null,
+                firstHealthReceiptAtMs = null,
+                lastHealthObservedAtMs = null,
                 throttledUntilMs = null,
                 retryDeadlineMs = null
             )
@@ -307,17 +315,32 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         enrollment.withGeneration(expected) {
             check(preferences.edit().putBoolean(STOPPED, true).commit())
             progress.value = null
+            ServerHealthMonitor.reset()
             stageStore.updateTrace {
                 it.copy(
                     lastStage = DriverActivationStage.EXPLICIT_STOP,
                     lastFailureCategory = null,
                     lastMessage = null,
+                    firstHealthHandoffAtMs = null,
                     throttledUntilMs = null
                 )
             }
             refreshStageSnapshotNonBlocking()
             DriverBootstrapWorker.cancel(context)
             cancelBootstrapCallbacks()
+        }
+    }
+
+    internal fun onUserEnabledForwarding() {
+        preferences.edit().putBoolean(STOPPED, false).commit()
+        refreshStageSnapshotNonBlocking()
+    }
+
+    internal fun markHealthCheckHandoffIfPending(atMs: Long = System.currentTimeMillis()) {
+        val current = stageStore.loadTrace()
+        if (current.firstHealthHandoffAtMs == null) {
+            stageStore.updateTrace { it.copy(firstHealthHandoffAtMs = it.firstHealthHandoffAtMs ?: atMs) }
+            refreshStageSnapshotNonBlocking()
         }
     }
 
@@ -408,17 +431,24 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     }
 
     suspend fun refreshStageSnapshot(configOverride: ForwardConfig? = null): DriverActivationSnapshot {
-        val config = configOverride ?: runCatching { repository.getConfig() }.getOrDefault(ForwardConfig())
+        val config = configOverride ?: runCatching { repository.getConfig() }.getOrElse { lastObservedConfig ?: ForwardConfig() }
+        lastObservedConfig = config
         return refreshStageSnapshotNonBlocking(config)
     }
 
-    fun refreshStageSnapshotNonBlocking(config: ForwardConfig = ForwardConfig()): DriverActivationSnapshot {
+    fun refreshStageSnapshotNonBlocking(config: ForwardConfig? = null): DriverActivationSnapshot {
+        val effectiveConfig = config ?: lastObservedConfig ?: ForwardConfig()
+        if (config != null) lastObservedConfig = config
         val pendingBootstrap = runCatching { storage.getPendingBootstrap() }.getOrNull()
         val pendingEnrollment = runCatching { storage.getPendingEnrollment() }.getOrNull()
         val nonce = pendingBootstrap?.let { runCatching { JSONObject(it).optString("nonce") }.getOrNull() }?.takeIf { it.isNotBlank() }
         val smsAttempt = nonce?.let { runCatching { BootstrapSmsDispatch.state(context, it) }.getOrNull() }
         val health = ServerHealthMonitor.healthState.value
-        if (health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
+        val isEnrolled = effectiveConfig.driverPhone.isNotBlank() &&
+            effectiveConfig.setupCompleted &&
+            effectiveConfig.isMasterEnabled &&
+            effectiveConfig.userConsentGiven
+        if (isEnrolled && health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
             val trace = stageStore.loadTrace()
             if ((trace.lastHealthObservedAtMs ?: 0L) < health.lastSuccessTimestamp) {
                 stageStore.updateTrace {
@@ -431,7 +461,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
             }
         }
         val snapshot = stageStore.deriveSnapshot(
-            config = config,
+            config = effectiveConfig,
             healthState = health,
             enrollmentStatus = enrollment.status.value,
             errorMessage = enrollment.errorMessage.value,
