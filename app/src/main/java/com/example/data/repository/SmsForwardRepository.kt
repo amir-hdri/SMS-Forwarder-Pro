@@ -240,15 +240,33 @@ class SmsForwardRepository(
         val config = getConfig()
         if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
             sendDriverLiveness(context, config)
-            return serverHealthState.value.copy(
-                status = com.example.network.ServerHealthStatus.UNKNOWN,
-                lastErrorMessage = "تأیید دریافت پیامک سلامت را در پنل بارپرو بررسی کنید."
-            )
+            return performAuthenticatedDriverHealthCheck(context)
         }
         if (!routineTrafficAllowed(context, config)) return serverHealthState.value
         val timestamp = System.currentTimeMillis()
         requireTransmissionAuthority(config, timestamp)
         return ServerHealthMonitor.performHealthPing(context, config, client, guardedHttpClient(config, timestamp))
+    }
+
+    /** Send an authenticated HTTP health check with current permission flags on DRIVER, using cellular egress when VPN is active. */
+    suspend fun performAuthenticatedDriverHealthCheck(context: Context): ServerHealthState = withContext(Dispatchers.IO) {
+        val config = getConfig()
+        if (!routineTrafficAllowed(context, config) || BarProContract.configurationError(config) != null) {
+            return@withContext serverHealthState.value
+        }
+        val timestamp = System.currentTimeMillis()
+        requireTransmissionAuthority(config, timestamp)
+        val guarded = guardedHttpClient(config, timestamp)
+        if (com.example.network.CellularEgress.isVpnActive(context)) {
+            val egress = com.example.network.CellularEgress.acquire(context, timeoutMs = 4_000L)
+            if (egress != null) {
+                return@withContext egress.use { session ->
+                    requireTransmissionAuthority(config, timestamp)
+                    ServerHealthMonitor.performHealthPing(context, config, client, session.bind(guarded))
+                }
+            }
+        }
+        ServerHealthMonitor.performHealthPing(context, config, client, guarded)
     }
 
     suspend fun triggerTestDisconnectAlert(context: Context) = withContext(Dispatchers.IO) {

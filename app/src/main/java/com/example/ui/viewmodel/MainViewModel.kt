@@ -39,7 +39,18 @@ data class DriverActivationUiState(
     val successMessage: String? = null,
     val progressMessage: String? = null,
     val resolvedDriverName: String? = null,
-    val needsSmsSelection: Boolean = false
+    val needsSmsSelection: Boolean = false,
+    val stage: com.example.enrollment.DriverActivationStage = com.example.enrollment.DriverActivationStage.UNOBSERVED,
+    val stageTitle: String = "هنوز فعال‌سازی ثبت نشده است",
+    val stageDetail: String = "شماره موبایل راننده را وارد کنید یا از فعال‌سازی خودکار سیم‌کارت استفاده کنید؛ تا شروع کاربر درخواستی ارسال نمی‌شود.",
+    val retryDeadlineMs: Long? = null,
+    val throttledUntilMs: Long? = null,
+    val firstAttemptAtMs: Long? = null,
+    val smsDispatchedAtMs: Long? = null,
+    val grantAppliedAtMs: Long? = null,
+    val firstHealthHandoffAtMs: Long? = null,
+    val firstHealthReceiptAtMs: Long? = null,
+    val lastHealthObservedAtMs: Long? = null
 )
 
 data class EncryptionSandboxState(
@@ -173,13 +184,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshActivationStage() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { activationRuntime.refreshStageSnapshot() }
+        }
+    }
+
+    fun refreshDriverHealthAndStage() {
+        if (_secureStorageError.value != null) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
+                    repository.checkServerHealth(getApplication())
+                }
+                activationRuntime.refreshStageSnapshot()
+            }
+        }
+    }
+
     fun resetDriverActivation(): kotlinx.coroutines.Job {
         driverActivationJob?.cancel()
         _driverActivationState.value = DriverActivationUiState()
         return viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 activationRuntime.reset()
-                _driverActivationState.value = DriverActivationUiState()
+                val snapshot = activationRuntime.refreshStageSnapshot()
+                _driverActivationState.value = DriverActivationUiState(
+                    stage = snapshot.stage,
+                    stageTitle = snapshot.title,
+                    stageDetail = snapshot.detail,
+                    retryDeadlineMs = snapshot.retryDeadlineMs,
+                    throttledUntilMs = snapshot.throttledUntilMs,
+                    firstAttemptAtMs = snapshot.firstAttemptAtMs,
+                    smsDispatchedAtMs = snapshot.smsDispatchedAtMs,
+                    grantAppliedAtMs = snapshot.grantAppliedAtMs,
+                    firstHealthHandoffAtMs = snapshot.firstHealthHandoffAtMs,
+                    firstHealthReceiptAtMs = snapshot.firstHealthReceiptAtMs,
+                    lastHealthObservedAtMs = snapshot.lastHealthObservedAtMs
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -213,9 +255,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (saved.isMasterEnabled && saved.userConsentGiven) {
                     com.example.service.HeartbeatAlarmManager.scheduleNext(getApplication(), saved.healthCheckIntervalMinutes)
                     runCatching { SmsForwarderService.startService(getApplication()) }
+                    if (com.example.BuildConfig.APP_ROLE == "DRIVER" &&
+                        saved.driverPhone.isNotBlank() && saved.setupCompleted) {
+                        val snapshot = activationRuntime.refreshStageSnapshot(saved)
+                        if (snapshot.stage in setOf(
+                                com.example.enrollment.DriverActivationStage.GRANT_WITHOUT_HEALTH,
+                                com.example.enrollment.DriverActivationStage.STALE
+                            )
+                        ) {
+                            runCatching { repository.performAuthenticatedDriverHealthCheck(getApplication()) }
+                        }
+                    }
                 } else {
                     com.example.service.HeartbeatAlarmManager.cancel(getApplication())
                 }
+                activationRuntime.refreshStageSnapshot(saved)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -230,24 +284,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _secureStorageError = MutableStateFlow<String?>(null)
     val secureStorageError: StateFlow<String?> = _secureStorageError.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            kotlinx.coroutines.flow.combine(enrollment.status, enrollment.errorMessage,
-                activationRuntime.progress, enrollment.needsSmsSelection) { status, error, progress, selection ->
-                status to DriverActivationUiState(isLoading = status == com.example.enrollment.EnrollmentStatus.ACTIVATING,
-                    errorMessage = error,
-                    progressMessage = progress.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVATING },
-                    needsSmsSelection = selection)
-            }.collect { (status, state) ->
-                _driverActivationState.update { previous ->
-                    state.copy(
-                        successMessage = previous.successMessage.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVE },
-                        resolvedDriverName = previous.resolvedDriverName.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVE }
-                    )
-                }
-            }
-        }
-    }
+    private fun applyStageSnapshot(
+        state: DriverActivationUiState,
+        snapshot: com.example.enrollment.DriverActivationSnapshot
+    ): DriverActivationUiState = state.copy(
+        stage = snapshot.stage,
+        stageTitle = snapshot.title,
+        stageDetail = snapshot.detail,
+        retryDeadlineMs = snapshot.retryDeadlineMs,
+        throttledUntilMs = snapshot.throttledUntilMs,
+        firstAttemptAtMs = snapshot.firstAttemptAtMs,
+        smsDispatchedAtMs = snapshot.smsDispatchedAtMs,
+        grantAppliedAtMs = snapshot.grantAppliedAtMs,
+        firstHealthHandoffAtMs = snapshot.firstHealthHandoffAtMs,
+        firstHealthReceiptAtMs = snapshot.firstHealthReceiptAtMs,
+        lastHealthObservedAtMs = snapshot.lastHealthObservedAtMs
+    )
     private val configRefresh = MutableStateFlow(0L)
     private val lastReadableConfig = MutableStateFlow(ForwardConfig())
 
@@ -271,6 +323,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emit(stoppedUiConfig(lastReadableConfig.value))
         }
     }.combine(_secureStorageError) { cfg, error -> if (error == null) cfg else stoppedUiConfig(cfg) }
+        .map { cfg ->
+            if (com.example.BuildConfig.APP_ROLE == "DRIVER" && _secureStorageError.value == null) {
+                runCatching { activationRuntime.refreshStageSnapshotNonBlocking(cfg) }
+            }
+            cfg
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ForwardConfig())
 
     /** Recovery verifies secure reads and writes; persisted forwarding stays disabled. */
@@ -402,6 +460,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Server Health Monitoring
     val serverHealthState: StateFlow<com.example.network.ServerHealthState> = repository.serverHealthState
+
+    init {
+        if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
+            viewModelScope.launch {
+                kotlinx.coroutines.flow.combine(
+                    enrollment.status,
+                    enrollment.errorMessage,
+                    activationRuntime.progress,
+                    enrollment.needsSmsSelection,
+                    activationRuntime.stageSnapshot,
+                    serverHealthState
+                ) { values ->
+                    val status = values[0] as com.example.enrollment.EnrollmentStatus
+                    val error = values[1] as String?
+                    val progress = values[2] as String?
+                    val selection = values[3] as Boolean
+                    val snapshot = values[4] as com.example.enrollment.DriverActivationSnapshot
+                    val health = values[5] as com.example.network.ServerHealthState
+                    val refreshed = if (health.status != com.example.network.ServerHealthStatus.UNKNOWN) {
+                        runCatching { activationRuntime.refreshStageSnapshotNonBlocking(lastReadableConfig.value) }
+                            .getOrDefault(snapshot)
+                    } else snapshot
+                    status to applyStageSnapshot(
+                        DriverActivationUiState(
+                            isLoading = status == com.example.enrollment.EnrollmentStatus.ACTIVATING,
+                            errorMessage = error,
+                            progressMessage = progress.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVATING },
+                            needsSmsSelection = selection
+                        ),
+                        refreshed
+                    )
+                }.collect { (status, state) ->
+                    _driverActivationState.update { previous ->
+                        state.copy(
+                            successMessage = previous.successMessage.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVE },
+                            resolvedDriverName = previous.resolvedDriverName.takeIf { status == com.example.enrollment.EnrollmentStatus.ACTIVE }
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     // Test state
     private val _endpointTestState = MutableStateFlow(EndpointTestState())

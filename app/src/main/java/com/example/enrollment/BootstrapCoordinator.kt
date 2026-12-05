@@ -13,6 +13,14 @@ import org.json.JSONArray
 class BootstrapNeedsPermissions : IllegalStateException("برای تأیید سیم‌کارت، مجوزهای دریافت و ارسال پیامک را تأیید کنید.")
 class BootstrapPending : IllegalStateException("در انتظار تأیید واقعی هاب؛ برنامه خودکار ادامه می‌دهد.")
 
+sealed interface BootstrapEvent {
+    data class ChallengeStarted(val expiresAtMs: Long) : BootstrapEvent
+    data class SmsDispatched(val atMs: Long) : BootstrapEvent
+    data class Throttled(val untilMs: Long) : BootstrapEvent
+    data class TransientFailure(val message: String?) : BootstrapEvent
+    data class GrantReceived(val atMs: Long) : BootstrapEvent
+}
+
 /** One key-bound challenge survives restart; modem/proof deadlines govern bounded retransmission. */
 class BootstrapCoordinator(
     private val server: HttpUrl,
@@ -27,7 +35,8 @@ class BootstrapCoordinator(
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend () -> Unit = { delay(3_000) },
     private val throttlePause: suspend () -> Unit = { delay(THROTTLE_RETRY_MS) },
-    private val smsState: ((String) -> BootstrapSmsDispatch.State?)? = null
+    private val smsState: ((String) -> BootstrapSmsDispatch.State?)? = null,
+    private val onEvent: (BootstrapEvent) -> Unit = {}
 ) {
     private val mutex = Mutex()
 
@@ -49,7 +58,17 @@ class BootstrapCoordinator(
         val publicKey = key.publicKey()
         if (!pending.has("nonce")) {
             progress("در حال دریافت درخواست تأیید سیم‌کارت…")
-            val response = challenge(normalized, deviceId, publicKey)
+            val response = try {
+                challenge(normalized, deviceId, publicKey)
+            } catch (error: BootstrapHttpException) {
+                if (error.code == 429) {
+                    val until = now() + THROTTLE_RETRY_MS
+                    pending.put("throttled_until", until)
+                    stage(pending.toString())
+                    onEvent(BootstrapEvent.Throttled(until))
+                }
+                throw error
+            }
             val protocol = response.getString("protocol")
             require(protocol == if (normalized.isEmpty()) DeviceBootstrapKey.AUTOMATIC_PROTOCOL else DeviceBootstrapKey.PROTOCOL)
             val nonce = response.getString("nonce")
@@ -62,10 +81,15 @@ class BootstrapCoordinator(
             val route = CarrierDetector.resolveRoute(normalized, hub("hub_phone_mci"), hub("hub_phone_irancell"))
             val destination = route.primaryNumber
             require(destination.matches(Regex("09[0-9]{9}")))
-            pending.put("nonce", nonce).put("expires_at", now() + ttl * 1000).put("destination", destination)
+            val expiresAt = now() + ttl * 1000
+            pending.put("nonce", nonce).put("expires_at", expiresAt).put("destination", destination)
                 .put("public_key", publicKey).put("server", server.toString()).put("sent", false).put("protocol", protocol)
                 .put("destinations", JSONArray(listOf(route.primaryNumber, route.failoverNumber).filter(String::isNotBlank).distinct()))
             stage(pending.toString())
+            onEvent(BootstrapEvent.ChallengeStarted(expiresAt))
+        } else {
+            val expiresAt = pending.optLong("expires_at", 0L)
+            if (expiresAt > 0L) onEvent(BootstrapEvent.ChallengeStarted(expiresAt))
         }
         require(pending.getString("public_key") == publicKey && pending.getString("server") == server.toString()) {
             "هویت امن دستگاه تغییر کرده؛ پس از پایان مهلت، فعال‌سازی را دوباره شروع کنید."
@@ -77,6 +101,12 @@ class BootstrapCoordinator(
         var throttledUntil = pending.optLong("throttled_until", 0L)
         repeat(60) {
             if (now() >= pending.getLong("expires_at")) { stage(null); throw BootstrapHttpException(410) }
+            if (now() < throttledUntil) {
+                onEvent(BootstrapEvent.Throttled(throttledUntil))
+                progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از پایان وقفه ادامه می‌یابد.")
+                throttlePause()
+                return@repeat
+            }
             val attempt = smsState?.invoke(nonce)
             // A throttle never authorizes another request or another SMS:
             // until the persisted window passes, this challenge only polls.
@@ -96,6 +126,7 @@ class BootstrapCoordinator(
                     pending.put("sent", false); stage(pending.toString())
                     error("ارسال پیامک انجام نشد؛ سیم‌کارت و اعتبار پیامک را بررسی کنید.")
                 }
+                onEvent(BootstrapEvent.SmsDispatched(now()))
             }
             progress(attempt?.message ?: "در انتظار تأیید پیامک توسط هاب…")
             val grant = try {
@@ -112,6 +143,7 @@ class BootstrapCoordinator(
                     throttledUntil = now() + THROTTLE_RETRY_MS
                     pending.put("throttled_until", throttledUntil)
                     stage(pending.toString())
+                    onEvent(BootstrapEvent.Throttled(throttledUntil))
                     progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از چند دقیقه ادامه می‌یابد.")
                     throttlePause()
                     return@repeat
@@ -119,6 +151,7 @@ class BootstrapCoordinator(
                 throw error
             } catch (error: IOException) {
                 consecutivePollNetworkErrors++
+                onEvent(BootstrapEvent.TransientFailure(error.message))
                 if (consecutivePollNetworkErrors >= MAX_CONSECUTIVE_POLL_IO_ERRORS) throw error
                 progress("اختلال موقت ارتباط با سرور؛ در حال تلاش دوباره…")
                 pause()
@@ -128,6 +161,7 @@ class BootstrapCoordinator(
                 require(grant.getString("protocol") == protocol)
                 val credential = EnrollmentContract.parseCredentials(key.decrypt(grant, nonce, deviceId), server)
                 require(normalized.isEmpty() || credential.driverPhone == normalized) { "پاسخ فعال‌سازی متعلق به این شماره نیست." }
+                onEvent(BootstrapEvent.GrantReceived(now()))
                 return@withLock credential
             }
             require(grant.optString("status") == "pending")
