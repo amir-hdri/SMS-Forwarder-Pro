@@ -147,16 +147,56 @@ class SmsReceiver : BroadcastReceiver() {
         }
     }
 
-    /** Hold the broadcast through WorkManager's database handoff, never the HTTP worker. */
+    /** Persist durable retry work AND attempt an immediate HTTP proof before OEM battery/JobScheduler delays intervene. */
     internal fun enqueueActivation(context: Context, origin: String, message: String) {
+        val appContext = context.applicationContext
         val pendingResult = goAsync()
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val wakeLock = runCatching {
+            powerManager?.newWakeLock(
+                android.os.PowerManager.PARTIAL_WAKE_LOCK,
+                "BarPro:HubBootstrapWakeLock"
+            )?.apply {
+                setReferenceCounted(false)
+                acquire(15_000L)
+            }
+        }.getOrNull()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                com.example.enrollment.HubBootstrapWorker.enqueue(context, origin, message)
-                    ?.result?.get(8, TimeUnit.SECONDS)
-            } catch (error: Exception) {
-                Log.e(TAG, LogSanitizer.sanitize("Activation enqueue failed: ${error.javaClass.simpleName}"))
+                try {
+                    com.example.enrollment.HubBootstrapWorker.enqueue(appContext, origin, message)
+                        ?.result?.get(8, TimeUnit.SECONDS)
+                } catch (error: Exception) {
+                    Log.e(TAG, LogSanitizer.sanitize("Activation enqueue failed: ${error.javaClass.simpleName}"))
+                }
+                val proof = com.example.enrollment.BootstrapSms.parse(origin, message)
+                if (proof != null) {
+                    val outcome = try {
+                        withTimeout(10_000L) {
+                            com.example.enrollment.HubBootstrapWorker.proveDirect(appContext, origin, message)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(TAG, LogSanitizer.sanitize("Direct activation proof deferred: ${error.javaClass.simpleName}"))
+                        com.example.enrollment.DirectProofOutcome.RETRYABLE
+                    }
+                    if (outcome == com.example.enrollment.DirectProofOutcome.PROVED ||
+                        outcome == com.example.enrollment.DirectProofOutcome.PERMANENT_FAILURE
+                    ) {
+                        runCatching {
+                            androidx.work.WorkManager.getInstance(appContext).cancelUniqueWork(
+                                com.example.enrollment.HubBootstrapWorker.uniqueWorkName(proof.first, proof.second)
+                            )
+                        }
+                    }
+                }
             } finally {
+                try {
+                    if (wakeLock?.isHeld == true) {
+                        wakeLock.release()
+                    }
+                } catch (_: Exception) {}
                 pendingResult.finish()
             }
         }

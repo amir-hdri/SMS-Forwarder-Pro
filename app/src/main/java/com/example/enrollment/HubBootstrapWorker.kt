@@ -18,68 +18,112 @@ import com.example.network.ManagedTransport
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 
-/** Only SmsReceiver enqueues this work; notification text cannot assert a carrier origin. */
+internal enum class DirectProofOutcome {
+    PROVED,
+    RETRYABLE,
+    PERMANENT_FAILURE,
+    SKIPPED
+}
+
+/** Only SmsReceiver enqueues/invokes this proof; notification text cannot assert a carrier origin. */
 class HubBootstrapWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         if (BuildConfig.APP_ROLE != "HUB") return Result.failure()
         if (System.currentTimeMillis() >= inputData.getLong("expires", 0)) return Result.failure()
         val origin = inputData.getString("origin") ?: return Result.failure()
         val nonce = inputData.getString("nonce") ?: return Result.failure()
-        return try {
-            val repository = SmsForwardRepository.getInstance(applicationContext)
-            val config = repository.getConfig()
-            if (!config.isMasterEnabled || !config.userConsentGiven) return Result.failure()
-            if (com.example.network.CellularEgress.isVpnActive(applicationContext)) {
-                val egress = com.example.network.CellularEgress.acquire(applicationContext, timeoutMs = 4000L)
-                if (egress != null) {
-                    egress.use { session ->
-                        if (!hasCurrentAuthority(repository, config)) return Result.failure()
-                        BootstrapClient(
-                            EnrollmentContract.trustedServer(config.endpointUrl),
-                            session.bind(okhttp3.OkHttpClient()),
-                            poolConnections = false
-                        ).prove(origin, nonce, BarProContract.token(config))
-                    }
-                    return Result.success()
-                }
-            }
-            if (!hasCurrentAuthority(repository, config)) return Result.failure()
-            BootstrapClient(
-                EnrollmentContract.trustedServer(config.endpointUrl),
-                poolConnections = false
-            ).prove(origin, nonce, BarProContract.token(config))
-            Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: BootstrapHttpException) {
-            if (error.code in setOf(401, 403, 410, 422)) Result.failure() else Result.retry()
-        } catch (_: Exception) {
-            Result.retry()
+        return when (proveOnce(applicationContext, origin, nonce)) {
+            DirectProofOutcome.PROVED -> Result.success()
+            DirectProofOutcome.RETRYABLE -> Result.retry()
+            DirectProofOutcome.PERMANENT_FAILURE, DirectProofOutcome.SKIPPED -> Result.failure()
         }
     }
 
-    /** Network acquisition can suspend while the operator stops forwarding or replaces the private Hub profile. */
-    private suspend fun hasCurrentAuthority(repository: SmsForwardRepository, expected: ForwardConfig): Boolean {
-        val current = repository.getConfig()
-        return current.isMasterEnabled && current.userConsentGiven &&
-            current.deviceIdentifier == expected.deviceIdentifier &&
-            BarProContract.token(current) == BarProContract.token(expected) &&
-            ManagedTransport.endpoint(current.endpointUrl) == ManagedTransport.endpoint(expected.endpointUrl)
-    }
-
     companion object {
+        @androidx.annotation.VisibleForTesting
+        internal var clientFactory: () -> okhttp3.OkHttpClient = { okhttp3.OkHttpClient() }
+
+        internal fun uniqueWorkName(origin: String, nonce: String): String {
+            val id = MessageDigest.getInstance("SHA-256").digest("$origin\n$nonce".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return "hub-bootstrap-$id"
+        }
+
+        /** Network acquisition can suspend while the operator stops forwarding or replaces the private Hub profile. */
+        private suspend fun hasCurrentAuthority(repository: SmsForwardRepository, expected: ForwardConfig): Boolean {
+            val current = repository.getConfig()
+            return current.isMasterEnabled && current.userConsentGiven &&
+                current.deviceIdentifier == expected.deviceIdentifier &&
+                BarProContract.token(current) == BarProContract.token(expected) &&
+                ManagedTransport.endpoint(current.endpointUrl.trim()) ==
+                ManagedTransport.endpoint(expected.endpointUrl.trim())
+        }
+
+        internal suspend fun proveOnce(context: Context, origin: String, nonce: String): DirectProofOutcome {
+            if (BuildConfig.APP_ROLE != "HUB") return DirectProofOutcome.PERMANENT_FAILURE
+            val appContext = context.applicationContext
+            return try {
+                val repository = SmsForwardRepository.getInstance(appContext)
+                val config = repository.getConfig()
+                if (!config.isMasterEnabled || !config.userConsentGiven) return DirectProofOutcome.PERMANENT_FAILURE
+                val rawEndpoint = config.endpointUrl.trim().ifBlank { BuildConfig.DEFAULT_ENDPOINT_URL.trim() }
+                val effectiveConfig = if (rawEndpoint == config.endpointUrl) config else config.copy(endpointUrl = rawEndpoint)
+                val server = EnrollmentContract.trustedServer(rawEndpoint)
+                if (com.example.network.CellularEgress.isVpnActive(appContext)) {
+                    val egress = com.example.network.CellularEgress.acquire(appContext, timeoutMs = 4000L)
+                    if (egress != null) {
+                        egress.use { session ->
+                            if (!hasCurrentAuthority(repository, effectiveConfig)) return DirectProofOutcome.PERMANENT_FAILURE
+                            BootstrapClient(
+                                server,
+                                session.bind(clientFactory()),
+                                poolConnections = false
+                            ).prove(origin, nonce, BarProContract.token(effectiveConfig))
+                        }
+                        return DirectProofOutcome.PROVED
+                    }
+                }
+                if (!hasCurrentAuthority(repository, effectiveConfig)) return DirectProofOutcome.PERMANENT_FAILURE
+                BootstrapClient(
+                    server,
+                    clientFactory(),
+                    poolConnections = false
+                ).prove(origin, nonce, BarProContract.token(effectiveConfig))
+                DirectProofOutcome.PROVED
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: BootstrapHttpException) {
+                if (error.code in setOf(401, 403, 410, 422)) DirectProofOutcome.PERMANENT_FAILURE
+                else DirectProofOutcome.RETRYABLE
+            } catch (_: Exception) {
+                DirectProofOutcome.RETRYABLE
+            }
+        }
+
+        /** Immediate carrier-proof attempt directly from SmsReceiver without waiting on JobScheduler/WorkManager. */
+        internal suspend fun proveDirect(context: Context, origin: String, message: String): DirectProofOutcome {
+            if (BuildConfig.APP_ROLE != "HUB") return DirectProofOutcome.SKIPPED
+            val proof = BootstrapSms.parse(origin, message) ?: return DirectProofOutcome.SKIPPED
+            val repository = SmsForwardRepository.getInstance(context.applicationContext)
+            val config = runCatching { repository.getConfig() }.getOrNull() ?: return DirectProofOutcome.SKIPPED
+            if (!config.isMasterEnabled || !config.userConsentGiven || BarProContract.token(config).isBlank()) {
+                return DirectProofOutcome.SKIPPED
+            }
+            return proveOnce(context.applicationContext, proof.first, proof.second)
+        }
+
         fun enqueue(context: Context, origin: String, message: String): Operation? {
             val proof = BootstrapSms.parse(origin, message) ?: return null
             // A typed-phone challenge may arrive first from the wrong SIM.
             // Preserve each actual carrier origin independently, while the
             // same normalized origin/nonce remains an idempotent handoff.
-            val id = MessageDigest.getInstance("SHA-256").digest("${proof.first}\n${proof.second}".toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
             val request = OneTimeWorkRequestBuilder<HubBootstrapWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInputData(workDataOf("origin" to proof.first, "nonce" to proof.second,
                     "expires" to System.currentTimeMillis() + 900_000)).build()
-            return WorkManager.getInstance(context).enqueueUniqueWork("hub-bootstrap-$id", ExistingWorkPolicy.KEEP, request)
+            return WorkManager.getInstance(context).enqueueUniqueWork(
+                uniqueWorkName(proof.first, proof.second), ExistingWorkPolicy.KEEP, request
+            )
         }
     }
 }

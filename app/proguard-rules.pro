@@ -96,3 +96,6 @@
 -keep class * extends androidx.work.InputMerger {
     public <init>(...);
 }
+-keep class com.example.enrollment.HubBootstrapWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
