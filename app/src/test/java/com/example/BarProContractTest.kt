@@ -54,6 +54,15 @@ class BarProContractTest {
         assertFalse(result.payloadSent.contains("۱۲۳۴۵۶"))
     }
 
+    @Test fun duplicateStoredReceiptIsADeliveredOtpNotAFailure() = runBlocking {
+        // A manual "استعلام" and every retry repost the stored SMS; the server answers
+        // `duplicate` because it already holds that OTP. That is delivery, not an error.
+        val result = client("""{"success":true,"status":"duplicate","otp_detected":true,"is_duplicate":true}""")
+            .forwardMessage("20007777", "کد تایید بارنامه: 123456", System.currentTimeMillis(), config)
+        assertTrue(result.isSuccess)
+        assertEquals("123456", result.otpCode)
+    }
+
     @Test fun pathBasedDriverPhoneEndpointIsAccepted() {
         val pathConfig = config.copy(endpointUrl = "https://barpro.test/api/v1/otp/sms-forwarder/09120000001")
         assertNull(BarProContract.configurationError(pathConfig))

@@ -3,6 +3,19 @@ from enum import Enum
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, Field, model_validator
 
+# UTCMS production codes are 6 digits; legacy municipal codes are 5. Ingestion,
+# the vault, wait_for_otp and the browser injection all use this one rule, so a
+# code that ingestion can store is also a code the RPA can consume.
+OTP_LENGTHS = (5, 6)
+
+
+def is_valid_otp(code: Optional[str]) -> bool:
+    """True for a stripped digit code whose length is one UTCMS actually issues."""
+    if not code:
+        return False
+    clean = str(code).strip()
+    return len(clean) in OTP_LENGTHS and clean.isdigit()
+
 class WaybillStatus(str, Enum):
     PENDING = "PENDING"
     SUBMITTING = "SUBMITTING"

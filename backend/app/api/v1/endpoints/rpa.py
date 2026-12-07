@@ -163,7 +163,7 @@ def validate_phone_identity(request: Request, body: dict, path_phone: Optional[s
         503: {"model": ErrorResponse, "description": "Storage Unavailable - Ingestion not safely completed"}
     },
     summary="Ingest incoming SMS from Android Forwarder for UTCMS RPA Waybill Automation",
-    description="Authenticates forwarder, validates replay protection, extracts strictly 5-digit OTP, stores authoritatively in Redis, enqueues to Redis Streams, and handles deduplication."
+    description="Authenticates forwarder, validates replay protection, extracts a 5- or 6-digit OTP, stores authoritatively in Redis, enqueues to Redis Streams, and handles deduplication."
 )
 @router.post("/webhook", response_model=SmsForwarderCanonicalResponse, include_in_schema=False)
 @router.post("/sms-forwarder/{phone}", response_model=SmsForwarderCanonicalResponse, include_in_schema=False)
@@ -224,6 +224,20 @@ async def ingest_sms_forwarder(
     identity_phone = validate_phone_identity(request, body_dict, phone)
     if identity_phone:
         body_dict = {**body_dict, "phone": identity_phone}
+
+    # 3b. Authenticated liveness probe: acknowledge readiness without extracting,
+    # storing or enqueuing an OTP. SmsForwarderClient.checkHealth accepts exactly
+    # the canonical `ready` status and never a synthetic driver OTP.
+    if body_dict.get("event") == "HEALTH_CHECK":
+        safe_log_otp_event("health_probe_acknowledged", phone=identity_phone)
+        return SmsForwarderCanonicalResponse(
+            success=True,
+            status="ready",
+            phone=mask_phone(identity_phone) if identity_phone else "",
+            message="Server authentication and storage are ready.",
+            otp_detected=False,
+            is_duplicate=False,
+        )
 
     # 4. Pydantic Schema Validation
     try:
@@ -302,7 +316,7 @@ async def ingest_sms_forwarder(
             success=False,
             status="no_otp",
             phone=mask_phone(normalized_phone),
-            message="No valid 5-digit OTP detected in SMS text",
+            message="No valid 5- or 6-digit OTP detected in SMS text",
             otp_detected=False,
             is_duplicate=False
         )

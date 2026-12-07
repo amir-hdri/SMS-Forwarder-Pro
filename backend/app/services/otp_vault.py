@@ -10,13 +10,14 @@ from fastapi import HTTPException
 from app.core.config import settings
 from app.core.redis import redis_manager
 from app.core.logging import safe_log_otp_event, mask_phone
+from app.schemas.rpa import is_valid_otp
 
 class OtpVaultService:
     """
     Foundational OTP Infrastructure Service:
     - Deterministic and idempotent Persian/Arabic digit normalization
     - Strict Iranian mobile number validation & normalization (non-destructive)
-    - Strict 5-digit contextual OTP extraction (never 4 or 6 digits)
+    - Strict 5- or 6-digit contextual OTP extraction (never 4 or 7 digits)
     - Payload fingerprinting and real Redis idempotency
     - Multi-tenant correlation preventing cross-document contamination
     """
@@ -396,12 +397,11 @@ class OtpVaultService:
     @classmethod
     def validate_otp(cls, code: Optional[str]) -> bool:
         """
-        Validates OTP digits and length (strictly 5 or 6 digits in production).
+        Validates OTP digits and length (exactly 5 or 6 digits in production).
+        Shared with wait_for_otp and the Playwright injection, so a stored code is
+        always a consumable code.
         """
-        if not code:
-            return False
-        clean = str(code).strip()
-        return (len(clean) in (5, 6)) and clean.isdigit()
+        return is_valid_otp(code)
 
     @classmethod
     def compute_idempotency_fingerprint(
@@ -451,7 +451,7 @@ class OtpVaultService:
         """
         Full foundational ingestion pipeline:
         1. Digit & phone normalization
-        2. Strict 5-digit OTP extraction & validation
+        2. Strict 5- or 6-digit OTP extraction & validation
         3. Idempotency verification
         4. Authoritative Redis Vault storage (SETEX)
         5. Redis Pub/Sub low-latency notification (PUBLISH)
@@ -482,7 +482,7 @@ class OtpVaultService:
             )
             return False, normalized_phone, None, False, f"Sender '{raw_sender}' is recognized as a bank or advertising sender and was ignored."
 
-        # 3. Extract & Validate OTP (EXACTLY 5 DIGITS)
+        # 3. Extract & Validate OTP (5 or 6 digits)
         if cls.is_bp1_text(raw_text):
             envelope_phone, timestamp, extracted_otp = cls.verify_signed_envelope(raw_text, raw_sender)
             if envelope_phone != normalized_phone:

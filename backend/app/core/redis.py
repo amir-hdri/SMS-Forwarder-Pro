@@ -4,7 +4,7 @@ import time
 from typing import Optional, Dict, Any, Tuple
 from app.core.config import settings
 from app.core.logging import safe_log_otp_event
-from app.schemas.rpa import OtpWaitResult
+from app.schemas.rpa import OtpWaitResult, is_valid_otp
 
 class DedicatedPubSubSubscriber:
     """
@@ -370,7 +370,7 @@ class RedisManager:
         4. Subscribe.
         5. Re-check Redis key to close race window!
         6. Wait for Pub/Sub event.
-        7. Validate received OTP (strictly 5 digits).
+        7. Validate received OTP (exactly 5 or 6 digits).
         8. Return it.
         9. Continue Redis reconciliation if needed.
         10. Cleanup subscription in finally (unsubscribe and close).
@@ -393,7 +393,7 @@ class RedisManager:
             # Step 2: If OTP exists -> return it
             if raw_val:
                 otp = self._extract_otp_from_raw(raw_val)
-                if otp and len(otp) == 5 and otp.isdigit():
+                if is_valid_otp(otp):
                     if consume:
                         await self.delete(vault_key)
                         if fb_vault_key:
@@ -423,7 +423,7 @@ class RedisManager:
                 recheck_raw = await self.get(fb_vault_key)
             if recheck_raw:
                 otp = self._extract_otp_from_raw(recheck_raw)
-                if otp and len(otp) == 5 and otp.isdigit():
+                if is_valid_otp(otp):
                     if consume:
                         await self.delete(vault_key)
                         if fb_vault_key:
@@ -457,8 +457,8 @@ class RedisManager:
                         data = json.loads(msg_str)
                         candidate_otp = str(data.get("otp", "")).strip()
                         
-                        # Step 7: Validate received OTP (strictly 5 digits)
-                        if len(candidate_otp) == 5 and candidate_otp.isdigit():
+                        # Step 7: Validate received OTP (exactly 5 or 6 digits)
+                        if is_valid_otp(candidate_otp):
                             if consume:
                                 await self.delete(vault_key)
                                 if fb_vault_key:
@@ -486,7 +486,7 @@ class RedisManager:
                     periodic_val = await self.get(fb_vault_key)
                 if periodic_val:
                     candidate_otp = self._extract_otp_from_raw(periodic_val)
-                    if candidate_otp and len(candidate_otp) == 5 and candidate_otp.isdigit():
+                    if is_valid_otp(candidate_otp):
                         if consume:
                             await self.delete(vault_key)
                             if fb_vault_key:

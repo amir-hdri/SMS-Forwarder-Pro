@@ -310,8 +310,14 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                     ServerClock.observeHttpDate(appContext, response.serverDateMs, request.url.host)
                     val responseText = response.bodyText
                     val json = try { JSONObject(responseText) } catch (_: Exception) { null }
+                    // A replayed SMS is acknowledged as `duplicate`: the server already holds
+                    // that OTP, so the delivery succeeded even though the status is not
+                    // `success`. A manual "استعلام" reposts the stored SMS and hits exactly this.
+                    val status = json?.optString("status").orEmpty()
+                    val statusAccepted = status == expectedStatus ||
+                        (expectedStatus == "success" && status == "duplicate")
                     val accepted = response.isSuccessful && json != null &&
-                        json.optBoolean("success", false) && json.optString("status") == expectedStatus &&
+                        json.optBoolean("success", false) && statusAccepted &&
                         (expectedStatus != "success" || json.optBoolean("otp_detected", false)) && responseMatches(json)
                     result = TransmissionResult(
                         isSuccess = accepted,

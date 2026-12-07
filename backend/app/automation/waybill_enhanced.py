@@ -4,7 +4,7 @@ import time
 from typing import Optional, Dict, Any, Tuple
 from app.core.redis import redis_manager
 from app.core.config import settings
-from app.schemas.rpa import WaybillStatus, WaybillOutcome, OUTCOME_TO_STATUS_MAP
+from app.schemas.rpa import WaybillStatus, WaybillOutcome, OUTCOME_TO_STATUS_MAP, is_valid_otp
 
 class OtpTimeoutException(Exception):
     """Raised when OTP is not received within the maximum wait window."""
@@ -15,7 +15,7 @@ class OtpRejectedException(Exception):
     pass
 
 class InvalidOtpException(Exception):
-    """Raised when an OTP does not meet format requirements (must be 5 digits)."""
+    """Raised when an OTP does not meet format requirements (5 or 6 digits)."""
     pass
 
 class PlaywrightStateError(Exception):
@@ -110,7 +110,7 @@ class EnhancedWaybillManager:
     ) -> str:
         """
         Retrieves OTP with authoritative source priority:
-        1. Caller-supplied OTP (if valid 5 digits) -> use immediately, do not wait.
+        1. Caller-supplied OTP (if it is a valid 5- or 6-digit code) -> use immediately, do not wait.
         2. Resolve correlation context (normalized phone + document ID).
         3. Check Redis Vault for existing OTP (already in Redis).
         4. Wait for OTP via Pub/Sub reconciliation strategy (arrives while waiting).
@@ -122,7 +122,7 @@ class EnhancedWaybillManager:
         candidate_otp = supplied_otp or self.supplied_otp
         if candidate_otp:
             candidate_clean = str(candidate_otp).strip()
-            if len(candidate_clean) == 5 and candidate_clean.isdigit():
+            if is_valid_otp(candidate_clean):
                 self._otp_retrieved = candidate_clean
                 self.consumed_otp = candidate_clean
                 self.transition_to(WaybillOutcome.OTP_ALREADY_AVAILABLE)
@@ -160,7 +160,7 @@ class EnhancedWaybillManager:
 
         if wait_result.success and wait_result.otp_code:
             code = str(wait_result.otp_code).strip()
-            if len(code) == 5 and code.isdigit():
+            if is_valid_otp(code):
                 self._otp_retrieved = code
                 self.consumed_otp = code
                 self.transition_to(WaybillOutcome.OTP_RECEIVED)
@@ -184,10 +184,10 @@ class EnhancedWaybillManager:
     def _fill_otp_value(self, mock_page: Any, otp_code: str) -> None:
         """
         Simulates or executes filling the #otp input field.
-        Validates OTP length == 5 before browser injection.
+        Validates the OTP is a 5- or 6-digit code before browser injection.
         """
-        if not otp_code or len(str(otp_code).strip()) != 5 or not str(otp_code).strip().isdigit():
-            raise InvalidOtpException(f"Invalid OTP code for injection: {otp_code}. Must be exactly 5 digits.")
+        if not is_valid_otp(otp_code):
+            raise InvalidOtpException(f"Invalid OTP code for injection: {otp_code}. Must be 5 or 6 digits.")
         clean_otp = str(otp_code).strip()
         if isinstance(mock_page, dict):
             mock_page["otp_value"] = clean_otp

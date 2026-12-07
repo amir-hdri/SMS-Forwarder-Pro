@@ -537,5 +537,31 @@ class TestSmsForwarderApi(unittest.TestCase):
         self.assertIsNone(data.get("extracted_code"))
         self.assertIsNone(data.get("otp_code"))
 
+    # =========================================================================
+    # 10. AUTHENTICATED LIVENESS PROBE (SmsForwarderClient.checkHealth)
+    # =========================================================================
+
+    def test_authenticated_health_probe_reports_ready_without_storing_an_otp(self):
+        """
+        checkHealth accepts exactly `ready`, and a probe must never create a vault
+        key, a stream entry, or a synthetic driver OTP.
+        """
+        headers = {"X-Forwarder-Secret": self.secret, "X-Driver-Phone": "09120000001"}
+        probe = {"event": "HEALTH_CHECK", "permissions": {"receive_sms": True, "send_sms": True}}
+        res = self.client.post("/api/v1/rpa/sms-forwarder", json=probe, headers=headers)
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["status"], "ready")
+        self.assertFalse(data["otp_detected"])
+        self.assertFalse(data["is_duplicate"])
+        self.assertEqual(data["phone"], "0912***0001")
+        self.assertFalse(redis_manager._in_memory_store)
+
+    def test_unauthenticated_health_probe_is_rejected_before_readiness(self):
+        res = self.client.post("/api/v1/rpa/sms-forwarder", json={"event": "HEALTH_CHECK"})
+        self.assertEqual(res.status_code, 401)
+        self.assertFalse(redis_manager._in_memory_store)
+
 if __name__ == "__main__":
     unittest.main()
