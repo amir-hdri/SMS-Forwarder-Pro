@@ -1,6 +1,7 @@
 import logging
 import re
 from typing import Optional, Any
+from app.schemas.rpa import is_valid_otp
 
 logger = logging.getLogger("barpro.otp")
 if not logger.handlers:
@@ -49,7 +50,7 @@ def safe_log_otp_event(
         parts.append(f"correlation_key={mask_correlation_key(correlation_key)}")
     if otp_code is not None:
         parts.append(f"otp_len={len(otp_code)}")
-        parts.append("otp_valid=" + str(len(otp_code) == 5 and otp_code.isdigit()))
+        parts.append("otp_valid=" + str(is_valid_otp(otp_code)))
     if duration_ms is not None:
         parts.append(f"duration_ms={duration_ms:.2f}")
     if extra:

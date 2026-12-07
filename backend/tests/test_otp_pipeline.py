@@ -150,6 +150,34 @@ class TestOtpPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["otp_used"], "55667")
         self.assertIsNone(result["failure_reason"])
 
+    # 7b. Six-digit production OTP reaches the page and finalizes
+    async def test_six_digit_production_otp_reaches_the_page(self):
+        phone = "09125556677"
+        doc_id = "DOC-6DIGIT"
+        manager = EnhancedWaybillManager(doc_id, phone, "DRV-6D")
+        mock_page = {
+            "has_otp_modal": True,
+            "resulting_tracking_code": "TRACK-6DIGIT-OK"
+        }
+        headers = {"X-Forwarder-Secret": "test-secret-key-32-chars-long-2026"}
+        body = {
+            "phone": phone,
+            "text": "کد ورود شما ۸۳۳۲۸۲ است",
+            "sender": "7777000982",
+            "timestamp": 1725538341000
+        }
+
+        async def delayed_publish():
+            await asyncio.sleep(0.2)
+            await rpa_webhook_handler.handle_sms_forwarder(headers, body)
+
+        asyncio.create_task(delayed_publish())
+
+        result = await manager.execute_waybill_issuance(mock_page, timeout_seconds=3)
+        self.assertEqual(result["status"], WaybillStatus.COMPLETED.value)
+        self.assertEqual(mock_page.get("otp_value"), "833282")
+        self.assertEqual(result["otp_used"], "833282")
+
     # 8. RPA Fail-Closed on Timeout
     async def test_enhanced_waybill_manager_timeout_fail_closed(self):
         phone = "09999999999"

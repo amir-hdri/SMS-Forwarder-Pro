@@ -1,5 +1,6 @@
 import sys
 import os
+import json
 import unittest
 import asyncio
 import time
@@ -164,6 +165,20 @@ class TestFoundationalOtpInfrastructure(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(result.success)
         self.assertEqual(result.otp_code, "88412")
+        self.assertEqual(result.source, "vault_cache")
+
+    async def test_wait_for_otp_consumes_six_digit_production_code(self):
+        """The 6-digit UTCMS production code that ingestion stores must be consumable."""
+        phone = "09351234567"
+        vault_key = redis_manager.vault_key(phone)
+        await redis_manager.setex(vault_key, 60, json.dumps({"otp": "833282", "phone": phone}))
+
+        result = await redis_manager.wait_for_otp(
+            correlation_key=phone,
+            timeout_seconds=2
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(result.otp_code, "833282")
         self.assertEqual(result.source, "vault_cache")
 
     async def test_wait_for_otp_pubsub_fastpath(self):

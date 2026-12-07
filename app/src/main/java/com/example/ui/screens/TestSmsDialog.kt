@@ -140,11 +140,11 @@ fun TestSmsDialog(
                             .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(8.dp))
                             .clickable {
                                 senderInput = "10008545"
-                                messageInput = "سامانه بارنامه شهرداری: کد ورود شما ۳۹۱۸۲ می باشد."
+                                messageInput = "سامانه بارنامه شهرداری: کد ورود شما ۳۹۱۸۲۴ می باشد."
                             }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
-                        Text("رمز ۵ رقمی UTCMS (۳۹۱۸۲)", fontSize = 10.sp, color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
+                        Text("رمز ۶ رقمی UTCMS (۳۹۱۸۲۴)", fontSize = 10.sp, color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
                     }
 
                     Box(
@@ -154,11 +154,11 @@ fun TestSmsDialog(
                             .border(1.dp, Sky400.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                             .clickable {
                                 senderInput = "BAR PRO"
-                                messageInput = "کد تایید شما برای بارنامه: 48291"
+                                messageInput = "کد تایید شما برای بارنامه: 482916"
                             }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
-                        Text("بارنامه بارپرو (۴۸۲۹۱)", fontSize = 10.sp, color = Sky400, fontWeight = FontWeight.Bold)
+                        Text("بارنامه بارپرو (۴۸۲۹۱۶)", fontSize = 10.sp, color = Sky400, fontWeight = FontWeight.Bold)
                     }
 
                     Box(
@@ -167,7 +167,7 @@ fun TestSmsDialog(
                             .background(Color(0x2234D399))
                             .border(1.dp, Emerald400.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                             .clickable {
-                                senderInput = "982000100"
+                                senderInput = "10001234"
                                 messageInput = "بارنامه شماره ۷۸۴۹۲ تایید شد. راننده محترم جهت بارگیری به پایانه مراجعه نمایید."
                             }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -181,7 +181,7 @@ fun TestSmsDialog(
                             .background(Color(0x2222D3EE))
                             .border(1.dp, Cyan400.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                             .clickable {
-                                senderInput = "+989120000000"
+                                senderInput = "30001923"
                                 messageInput = "رمز یکبار مصرف شما: 638102"
                             }
                             .padding(horizontal = 8.dp, vertical = 5.dp)
