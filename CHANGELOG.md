@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.15 — 2026-12-08
+
+- Unify the OTP rule across ingestion, the Redis vault, `wait_for_otp`, the Playwright injection and the security log: `OTP_LENGTHS = (5, 6)` and `is_valid_otp()` in `backend/app/schemas/rpa.py`, so a stored 6-digit UTCMS code is a consumable code. 4-digit, 7-digit and non-digit codes stay rejected.
+- Treat an authenticated `status: "duplicate"` as a delivered OTP when `SmsForwarderClient` expects `success`, covering manual replays of a stored SMS; acknowledge `HEALTH_CHECK` with `status: "ready"` without writing a vault key, stream entry or OTP.
+- Add the step-by-step Driver activation stage with server-readiness tracing and persistence (`DriverActivationStage.kt`, `ManagedDriverScreen`, `MainViewModel`) plus the Phase 25 Android 16 readiness E2E.
+- Prove `BPA1` Hub activation inline in `SmsReceiver` without a WorkManager delay and scope the sender whitelist to the DRIVER role only (`versionCode=18`, 732 JVM cases: 729 passed + 3 optional loopback skips, 4 lint variants with 0 errors / 88 warnings).
+- Remove superseded `v2.1.14` release files and tag so only `v2.1.15` remains.
+
 ## 2.1.14 — 2026-11-27
 
 - Fix Hub direct-SMS SIM attribution when `subId` contains digit `2` (`SIM 1 (Sub #2)`, `SIM 1 (Sub #12)`, `Sub #2`): extract real SIM slot index & carrier/number via `SubscriptionManager` / `TelephonyManager.createForSubscriptionId` in `DriverSmsSubscription.kt` and `SmsReceiver.kt`, and emit structured `sim_index` and `hub_target_phone` in `SmsForwarderClient.kt` (paired with `BarPro-main` strict prefix / target-phone routing) (`versionCode=17`, 676/679 JVM passes + 3 optional loopback skips, 4 lint variants with 0 errors).

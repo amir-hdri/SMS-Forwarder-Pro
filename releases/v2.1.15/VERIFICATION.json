@@ -1,20 +1,20 @@
 {
   "schema": "forward-barpro/release-verification/v2",
-  "verified_at_utc": "2026-11-27T08:40:15Z",
+  "verified_at_utc": "2026-12-07T22:05:49Z",
   "artifact_status": "verified_exact_public_apks",
-  "release_tag": "v2.1.14",
-  "source_commit": "70125d203b4b3265b3223f0b6812e7cc0c7e6545",
-  "version_code": 17,
-  "version_name": "2.1.14",
+  "release_tag": "v2.1.15",
+  "source_commit": "ae2fbfa823b4e7de5b8da3ac5c9571cdedb791c4",
+  "version_code": 18,
+  "version_name": "2.1.15",
   "apks": [
     {
       "role": "driver",
-      "file_name": "Forward-BarPro-Driver-2.1.14.apk",
-      "sha256": "db9f36309929827468d5ec4fb7b2d99e963a5f1d14ef32c761bdf6bbe2f56ef7",
-      "bytes": 4404180,
+      "file_name": "Forward-BarPro-Driver-2.1.15.apk",
+      "sha256": "b9f397d5a61c9e81252f2b45a97fad66557e2c708904aa6f400f6981d7b63bc1",
+      "bytes": 4436976,
       "application_id": "ir.barpro.fleet.smsforwarder.driver",
-      "version_code": 17,
-      "version_name": "2.1.14-driver",
+      "version_code": 18,
+      "version_name": "2.1.15-driver",
       "signer_sha256": "e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5",
       "debuggable": false,
       "overwriting_input_merger_init": true,
@@ -22,12 +22,12 @@
     },
     {
       "role": "hub",
-      "file_name": "Forward-BarPro-Hub-2.1.14.apk",
-      "sha256": "405844e85f81a7121a689954e07d43f3051be03e3a5c4a8ece0a455eaba15a6f",
-      "bytes": 4436940,
+      "file_name": "Forward-BarPro-Hub-2.1.15.apk",
+      "sha256": "dff3981b98db6ef8aaab7612c27e990e600d5aacf2ccef361845c10beb924b32",
+      "bytes": 4453360,
       "application_id": "ir.barpro.fleet.smsforwarder.hub",
-      "version_code": 17,
-      "version_name": "2.1.14-hub",
+      "version_code": 18,
+      "version_name": "2.1.15-hub",
       "signer_sha256": "e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5",
       "debuggable": false,
       "overwriting_input_merger_init": true,
@@ -35,14 +35,14 @@
     }
   ],
   "source_inputs": {
-    "count": 206,
-    "matching_commit_input_count": 206,
+    "count": 212,
+    "matching_commit_input_count": 212,
     "source_inputs_asset": "SOURCE_INPUTS.json",
     "unchanged_after_build": true
   },
   "jvm_tests": {
-    "cases": 679,
-    "passed": 676,
+    "cases": 732,
+    "passed": 729,
     "failed": 0,
     "errors": 0,
     "skipped": 3
@@ -50,19 +50,19 @@
   "lint": {
     "driverDebug": {
       "errors": 0,
-      "warnings": 104
+      "warnings": 88
     },
     "hubDebug": {
       "errors": 0,
-      "warnings": 104
+      "warnings": 88
     },
     "driverRelease": {
       "errors": 0,
-      "warnings": 104
+      "warnings": 88
     },
     "hubRelease": {
       "errors": 0,
-      "warnings": 104
+      "warnings": 88
     }
   }
 }

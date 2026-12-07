@@ -1,3 +1,18 @@
+# Antigravity v2.1.15 OTP contract & activation stage release — 2026-12-08
+## انتشار عمومی v2.1.15 (code 18) و پاکسازی v2.1.14
+### هدف جاری
+انتشار نسخه 2.1.15 با قرارداد یکسان OTP (۵/۶ رقمی)، رابط فعال‌سازی گام‌به‌گام راننده و اثبات زندهٔ BPA1 در هاب؛ سپس باقی‌ماندن فقط 2.1.15 در لوکال/GitHub.
+### کارهای انجام‌شده
+دو commit کد روی main: `ae2fbfa` (OTP contract) و `5ecfe72` (BPA1 inline). build/آزمون‌ها روی درخت تمیز همین منبع: `testDriverDebugUnitTest` 397 آزمون (395 pass، 2 skip) و `testHubDebugUnitTest` 335 آزمون (334 pass، 1 skip) — جمع 732/729 pass/0 fail/0 error/3 skip. چهار lint variant صفر خطا/88 هشدار. `assembleDriverRelease` و `assembleHubRelease` با signer نگه‌داشته‌شده `e8a9dec1…` (nondebuggable، `OverwritingInputMerger.<init>` تأییدشده، بدون asset خصوصی) ساخته شدند: Driver `b9f397d5…` (4436976 bytes) و Hub `dff3981b…` (4453360 bytes). `SOURCE_INPUTS.json` با 212 ورودی مطابق `ae2fbfa…` و بدون تغییر پس از build; چهار سند کانال با کلید ECDSA نگه‌داشته‌شده امضا/verify و چهار کنترل منفی رد شد. tag `v2.1.15` روی `ae2fbfa…` و انتشار GitHub با assets.
+### فایل‌های تغییریافته
+`releases/v2.1.15/*`, `RELEASE_2_1_15.fa.md`, `INSTALL_2_1_15.fa.md`, `CHANGELOG.md`, `README.md`, `.context/STATE.md` و حذف `releases/v2.1.14/`, `RELEASE_2_1_14.fa.md`, `INSTALL_2_1_14.fa.md`.
+### تسک دقیق بعدی
+تأیید readback دانلود tag/latest و حذف release/tag قدیمی v2.1.14 از GitHub؛ سپس در صورت نیاز، mint و ساخت installer خصوصی هاب برای گوشی خام (capability یک‌بارمصرف ۲۴ ساعته، خارج از Git/public).
+### تصمیمات فنی و چرا
+نسخه از `gradle.properties` (`BARPRO_VERSION_CODE=18`, `BARPRO_VERSION_NAME=2.1.15`) می‌آید و تگ روی commit کد (`ae2fbfa`) ثابت می‌ماند؛ commit مستندات بعدی ورودی‌های کامپایل را تغییر نمی‌دهد. تغییرات OTP با تأیید مالک داخل 2.1.15 کامیت شدند. APK خصوصی هاب در این انتشار ساخته نشد چون هاب فعلی روی 2.1.15 کار می‌کند و capability معتبر در دسترس نبود.
+### نکات حساس و موانع
+`backend/tests` روی این ماشین اجرا نشد (نبود `fastapi`/`pydantic`)؛ سه رگرسیون Python فقط `py_compile`-clean هستند. نصب/SMS/صدور واقعی، تست میدانی و installer خصوصی هاب جزو این پذیرش نیستند. `gradle/gradle-daemon-jvm.properties` عمداً untracked است.
+
 # Antigravity v2.1.14 Hub SIM-attribution fix & release — 2026-11-27
 ## 2026-12-05 — Hub relay sender gate completed & JVM suites verified
 ### هدف جاری
