@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
 import androidx.work.WorkManager
@@ -17,6 +18,7 @@ import com.example.network.BarProContract
 import com.example.network.ManagedTransport
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 internal enum class DirectProofOutcome {
     PROVED,
@@ -49,6 +51,21 @@ class HubBootstrapWorker(context: Context, parameters: WorkerParameters) : Corou
             return "hub-bootstrap-$id"
         }
 
+        internal const val INITIAL_DELAY_MS = 5_000L
+
+        /**
+         * The delayed unique work coalesces duplicate broadcasts: enqueueUniqueWork
+         * with KEEP discards redeliveries while this request is still pending, and
+         * the receiver's immediate proof cancels it when it already succeeded.
+         */
+        @androidx.annotation.VisibleForTesting
+        internal fun bootstrapWorkRequest(origin: String, nonce: String, expiresAtMs: Long): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<HubBootstrapWorker>()
+                .setInitialDelay(INITIAL_DELAY_MS, TimeUnit.MILLISECONDS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf("origin" to origin, "nonce" to nonce, "expires" to expiresAtMs))
+                .build()
+
         /** Network acquisition can suspend while the operator stops forwarding or replaces the private Hub profile. */
         private suspend fun hasCurrentAuthority(repository: SmsForwardRepository, expected: ForwardConfig): Boolean {
             val current = repository.getConfig()
@@ -77,7 +94,8 @@ class HubBootstrapWorker(context: Context, parameters: WorkerParameters) : Corou
                             BootstrapClient(
                                 server,
                                 session.bind(clientFactory()),
-                                poolConnections = false
+                                poolConnections = false,
+                                appContext = appContext
                             ).prove(origin, nonce, BarProContract.token(effectiveConfig))
                         }
                         return DirectProofOutcome.PROVED
@@ -87,7 +105,8 @@ class HubBootstrapWorker(context: Context, parameters: WorkerParameters) : Corou
                 BootstrapClient(
                     server,
                     clientFactory(),
-                    poolConnections = false
+                    poolConnections = false,
+                    appContext = appContext
                 ).prove(origin, nonce, BarProContract.token(effectiveConfig))
                 DirectProofOutcome.PROVED
             } catch (cancelled: CancellationException) {
@@ -117,10 +136,9 @@ class HubBootstrapWorker(context: Context, parameters: WorkerParameters) : Corou
             // A typed-phone challenge may arrive first from the wrong SIM.
             // Preserve each actual carrier origin independently, while the
             // same normalized origin/nonce remains an idempotent handoff.
-            val request = OneTimeWorkRequestBuilder<HubBootstrapWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setInputData(workDataOf("origin" to proof.first, "nonce" to proof.second,
-                    "expires" to System.currentTimeMillis() + 900_000)).build()
+            val request = bootstrapWorkRequest(
+                proof.first, proof.second, System.currentTimeMillis() + 900_000
+            )
             return WorkManager.getInstance(context).enqueueUniqueWork(
                 uniqueWorkName(proof.first, proof.second), ExistingWorkPolicy.KEEP, request
             )

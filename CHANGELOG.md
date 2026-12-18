@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5 — 2026-12-09 (local delivery, versionCode 19)
+
+- Use `http://87.107.160.251:80` for Central enrollment, health, OTP, Hub relay and receipt lookups. Migrate cached Central HTTPS URLs while retaining the device's scoped credentials, STOP decision and consent.
+- Deliver a preconfigured Driver APK and a private one-use first-install Hub APK, with the retained Android signer. The local delivery does not use the old GitHub HTTPS config/update defaults; optional Central artifacts must remain signed and on the selected origin.
+- Preserve the selected 5–6-digit OTP and source time across HTTP and GSM, separate modem reports from server acceptance, and keep rate-limited or retryable events in the durable outbox. See [installation](INSTALL_2_5.fa.md) and [verification](RELEASE_2_5.fa.md).
+
 ## 2.1.15 — 2026-12-08
 
 - Unify the OTP rule across ingestion, the Redis vault, `wait_for_otp`, the Playwright injection and the security log: `OTP_LENGTHS = (5, 6)` and `is_valid_otp()` in `backend/app/schemas/rpa.py`, so a stored 6-digit UTCMS code is a consumable code. 4-digit, 7-digit and non-digit codes stay rejected.

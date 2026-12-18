@@ -131,7 +131,9 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
             put("event", "SMS_RECEIVED")
             put("driver_phone", phone)
             put("sender", sender)
-            put("text", messageBody)
+            // The Driver's validated OTP must be identical on HTTP and BP1. A second
+            // parser must not select a different number from the original message.
+            put("text", if (isHubRole) messageBody else "کد ورود: $otp")
             put("timestamp", timestamp)
             put("device_id", config.deviceIdentifier)
             put("sim_slot", simSlot)
@@ -178,20 +180,49 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
     }
 
     /** A read-only query: only the matching signed GSM receipt confirms this test. */
-    suspend fun checkSmsProbeReceipt(config: ForwardConfig, timestamp: Long): TransmissionResult =
+    suspend fun checkSmsProbeReceipt(
+        config: ForwardConfig, timestamp: Long, clientOverride: OkHttpClient? = null
+    ): TransmissionResult =
         withContext(Dispatchers.IO) {
             BarProContract.configurationError(config)?.let { return@withContext failure(it) }
+            val endpoint = ManagedTransport.canonical(requireNotNull(config.endpointUrl.trim().toHttpUrlOrNull()))
+            if (!ManagedTransport.permitsForwarderTransport(endpoint)) {
+                return@withContext failure("استعلام رسید پیامک برای این آدرس مجاز نیست.")
+            }
             val phone = SmsParser.normalizePhoneNumber(config.driverPhone)
             post(
                 JSONObject().put("event", "SMS_PROBE_STATUS").put("driver_phone", phone)
                     .put("probe_timestamp", timestamp),
                 config.copy(maxRetries = 0), "probe_received", fastTimeoutMs = 3000,
-                responseMatches = { json ->
-                    json.optString("phone") == phone && json.optLong("probe_timestamp", -1) == timestamp &&
-                        json.optDouble("received_at", 0.0) > 0.0
-                }
+                clientOverride = clientOverride,
+                responseMatches = { json -> matchesProbeReceipt(json, phone, timestamp) }
             )
         }
+
+    /** Read an acceptance receipt for this exact OTP without posting its digits again. */
+    suspend fun checkOtpReceipt(
+        config: ForwardConfig, code: String, sourceTimestamp: Long, clientOverride: OkHttpClient
+    ): TransmissionResult = withContext(Dispatchers.IO) {
+        BarProContract.configurationError(config)?.let { return@withContext failure(it) }
+        val endpoint = ManagedTransport.canonical(requireNotNull(config.endpointUrl.trim().toHttpUrlOrNull()))
+        if (!ManagedTransport.permitsForwarderTransport(endpoint)) {
+            return@withContext failure("استعلام رسید کد برای این آدرس مجاز نیست.")
+        }
+        val phone = SmsParser.normalizePhoneNumber(config.driverPhone)
+        val identity = "$phone\u0000$code\u0000$sourceTimestamp"
+        val messageId = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        post(
+            JSONObject().put("event", "OTP_RECEIPT_STATUS").put("driver_phone", phone).put("message_id", messageId),
+            config.copy(maxRetries = 0), "otp_received", fastTimeoutMs = 3000,
+            clientOverride = clientOverride, pendingStatus = "otp_pending",
+            responseMatches = { json ->
+                val receivedAt = (json.opt("received_at") as? Number)?.toDouble()
+                json.optString("phone") == phone && json.optString("message_id") == messageId &&
+                    receivedAt != null && receivedAt.isFinite() && receivedAt > 0.0
+            }
+        )
+    }
 
     fun resolveGatewayUrl(endpointUrl: String): String {
         val trimmed = endpointUrl.trim().trimEnd('/')
@@ -226,10 +257,10 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
             ?: return@withContext failure("قالب پکت پیامک امضاشده معتبر نیست.")
 
         val targetUrl = resolveGatewayUrl(config.endpointUrl)
-        val normSender = com.example.utils.SmsParser.normalizePhoneNumber(sender)
-        val fromPhone = if (normSender.matches(Regex("09[0-9]{9}"))) normSender else parsed.phone
+        val normSender = SmsParser.normalizeCarrierPhone(sender)
+        if (normSender != parsed.phone) return@withContext failure("شماره فرستندهٔ پیامک با پاکت راننده مطابقت ندارد.")
         val payload = JSONObject().apply {
-            put("from", fromPhone)
+            put("from", normSender)
             put("text", envelopeText.trim())
         }
         val extraHeaders = mutableMapOf<String, String>()
@@ -244,7 +275,7 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
             else -> "success"
         }
         // The server accepts legacy seconds but its probe receipt is always milliseconds.
-        val probeTimestampMs = if (parsed.timestamp <= 100_000_000_000L) parsed.timestamp * 1000L else parsed.timestamp
+        val probeTimestampMs = parsed.timestampMs
         post(
             payload,
             gatewayConfig,
@@ -257,18 +288,20 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                     // Numeric receipts have no phone/probe fields; post requires otp_detected.
                     true
                 } else {
-                    val receiptTimestamp = json.opt("probe_timestamp") as? Number
-                    val receivedAt = (json.opt("received_at") as? Number)?.toDouble()
-                    json.optString("phone") == parsed.phone &&
-                        receiptTimestamp?.toLong() == probeTimestampMs &&
-                        receiptTimestamp.toDouble() == probeTimestampMs.toDouble() &&
-                        receivedAt != null && receivedAt.isFinite() && receivedAt > 0.0
+                    matchesProbeReceipt(json, parsed.phone, probeTimestampMs)
                 }
             }
         ).copy(
             smsType = if (expectedStatus == "success") SmsType.UTCMS_OTP else SmsType.OTHER,
             otpCode = if (expectedStatus == "success") parsed.code else null
         )
+    }
+
+    private fun matchesProbeReceipt(json: JSONObject, phone: String, timestamp: Long): Boolean {
+        val receiptTimestamp = json.opt("probe_timestamp") as? Number ?: return false
+        val receivedAt = (json.opt("received_at") as? Number)?.toDouble() ?: return false
+        return json.optString("phone") == phone && receiptTimestamp.toLong() == timestamp &&
+            receiptTimestamp.toDouble() == timestamp.toDouble() && receivedAt.isFinite() && receivedAt > 0.0
     }
 
     private suspend fun post(
@@ -278,14 +311,21 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
         fastTimeoutMs: Long? = null,
         extraHeaders: Map<String, String> = emptyMap(),
         clientOverride: OkHttpClient? = null,
+        pendingStatus: String? = null,
         responseMatches: (JSONObject) -> Boolean = { true }
     ): TransmissionResult {
         val started = System.nanoTime()
         val timeout = fastTimeoutMs?.coerceIn(250, 60_000)
             ?: (config.timeoutSeconds.coerceIn(1, 60) * 1000L)
         val baseClient = clientOverride ?: httpClient
-        val client = HubRequestAuth.client(baseClient, BarProContract.token(config),
-            requireNotNull(config.endpointUrl.trim().toHttpUrlOrNull()), hubKey).newBuilder()
+        val endpoint = ManagedTransport.canonical(requireNotNull(config.endpointUrl.trim().toHttpUrlOrNull()))
+        val phone = SmsParser.normalizePhoneNumber(config.driverPhone)
+        val configuredUrl = if (com.example.BuildConfig.APP_ROLE == "DRIVER" && ManagedTransport.isSelectedHttp(endpoint) &&
+            phone.matches(Regex("09[0-9]{9}")) && BarProContract.token(config).matches(Regex("[0-9a-f]{64}")) &&
+            endpoint.encodedPath in setOf(BarProContract.PATH, BarProContract.WEBHOOK_ALIAS_PATH)) {
+            endpoint.newBuilder().encodedPath("${endpoint.encodedPath}/$phone").build()
+        } else endpoint
+        val client = HubRequestAuth.client(baseClient, BarProContract.token(config), configuredUrl, hubKey, appContext).newBuilder()
             .callTimeout(timeout, TimeUnit.MILLISECONDS)
             .connectTimeout(timeout, TimeUnit.MILLISECONDS)
             .readTimeout(timeout, TimeUnit.MILLISECONDS)
@@ -294,7 +334,7 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
             .build()
-        val requestBuilder = Request.Builder().url(ManagedTransport.endpoint(config.endpointUrl.trim()))
+        val requestBuilder = Request.Builder().url(configuredUrl)
             .header(BarProContract.TOKEN_HEADER, BarProContract.token(config))
             .header("User-Agent", "BarPro-Forwarder-Android/1.0")
         extraHeaders.forEach { (key, value) ->
@@ -319,11 +359,13 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                     val accepted = response.isSuccessful && json != null &&
                         json.optBoolean("success", false) && statusAccepted &&
                         (expectedStatus != "success" || json.optBoolean("otp_detected", false)) && responseMatches(json)
+                    val awaitingReceipt = response.isSuccessful && json?.optBoolean("success", false) == true &&
+                        status == pendingStatus
                     result = TransmissionResult(
                         isSuccess = accepted,
                         httpStatusCode = response.code,
                         responseBody = LogSanitizer.sanitize(responseText.take(1000)),
-                        errorMessage = if (accepted) null else when (response.code) {
+                        errorMessage = if (accepted) null else if (awaitingReceipt) "در انتظار ثبت در سرور" else when (response.code) {
                             401 -> "کلید OTP_WEBHOOK_SECRET با سرور مطابقت ندارد."
                             404 -> "مسیر وب‌هوک بارپرو پیدا نشد."
                             409 -> "کد جدیدتری قبلاً به سرور رسیده است."
@@ -342,7 +384,8 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                         payloadSent = LogSanitizer.sanitize(payload.toString()),
                         isEncrypted = false,
                         durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
-                        isRetryable = !accepted && BarProContract.retryable(response.code),
+                        isRetryable = !accepted && (awaitingReceipt || BarProContract.retryable(response.code) ||
+                            response.isSuccessful && response.bodyReadFailed),
                         serverDateMs = response.serverDateMs
                     )
                 }
@@ -355,7 +398,8 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                     durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                 )
             }
-            if (result.isSuccess || !result.isRetryable || attempt == attempts - 1) return result
+            // Requeue a rate-limited event instead of making another request in this attempt.
+            if (result.isSuccess || !result.isRetryable || result.httpStatusCode == 429 || attempt == attempts - 1) return result
             delay(800L * (attempt + 1))
         }
         return result
@@ -365,7 +409,8 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
         val code: Int,
         val isSuccessful: Boolean,
         val bodyText: String,
-        val serverDateMs: Long?
+        val serverDateMs: Long?,
+        val bodyReadFailed: Boolean
     )
 
     /** Keep cancellation attached until the bounded body is read and the live response is closed. */
@@ -379,11 +424,13 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                 try {
                     val consumed = response.use {
                         if (continuation.isCancelled) return
+                        val body = try { it.peekBody(16_384).string() } catch (_: IOException) { null }
                         ConsumedResponse(
                             it.code,
                             it.isSuccessful,
-                            it.peekBody(16_384).string(),
-                            it.headers.getDate("Date")?.time
+                            body.orEmpty(),
+                            it.headers.getDate("Date")?.time,
+                            bodyReadFailed = body == null
                         )
                     }
                     continuation.resume(consumed)

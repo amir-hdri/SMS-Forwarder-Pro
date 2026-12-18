@@ -50,10 +50,7 @@ class SmsReceiver : BroadcastReceiver() {
         // Group messages by sender in case multiple chunks arrived
         val sender = messages[0].originatingAddress ?: "Unknown"
         val fullMessageBody = StringBuilder()
-        val timestamp = com.example.network.ServerClock.resolveSmsArrivalTimestamp(
-            context.applicationContext,
-            messages[0].timestampMillis
-        )
+        val timestamp = messages[0].timestampMillis
 
         for (msg in messages) {
             msg.displayMessageBody?.let { fullMessageBody.append(it) }
@@ -150,6 +147,15 @@ class SmsReceiver : BroadcastReceiver() {
     /** Persist durable retry work AND attempt an immediate HTTP proof before OEM battery/JobScheduler delays intervene. */
     internal fun enqueueActivation(context: Context, origin: String, message: String) {
         val appContext = context.applicationContext
+        // OEMs may redeliver the same SMS broadcast; one carrier proof per
+        // origin+message inside the window is enough (the delayed unique
+        // Hub work from the first broadcast still runs as the backstop).
+        if (!com.example.enrollment.BootstrapProofDebounce.tryAcquire(
+                "$origin\n$message", android.os.SystemClock.elapsedRealtime()
+            )
+        ) {
+            return
+        }
         val pendingResult = goAsync()
         val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val wakeLock = runCatching {

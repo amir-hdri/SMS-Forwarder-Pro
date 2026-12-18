@@ -50,22 +50,40 @@ object CarrierDetector {
         return CarrierRoutingTable.detectCarrier(phoneNumber)
     }
 
+    /** Carrier of a PLMN operator string (MCC+MNC, e.g. "43211"); UNKNOWN when unmapped. */
+    fun carrierFromOperator(operator: String?): MobileCarrier = when (operator?.trim()) {
+        "43211", "43219" -> MobileCarrier.MCI
+        "43235" -> MobileCarrier.IRANCELL
+        "43220", "43221" -> MobileCarrier.RIGHTEL
+        else -> MobileCarrier.UNKNOWN
+    }
+
+    /**
+     * True when both carriers route to the same Hub leg: MCI-group MVNOs share the
+     * MCI Hub SIM and every other known carrier shares the Irancell Hub SIM.
+     */
+    fun sameCarrierGroup(a: MobileCarrier, b: MobileCarrier): Boolean {
+        if (a == MobileCarrier.UNKNOWN || b == MobileCarrier.UNKNOWN) return false
+        val mciGroup = setOf(
+            MobileCarrier.MCI, MobileCarrier.TALIYA, MobileCarrier.TKC,
+            MobileCarrier.SPADAN, MobileCarrier.LOTUSTEL, MobileCarrier.APTEL
+        )
+        return (a in mciGroup) == (b in mciGroup)
+    }
+
     fun detectCarrierFromDevice(context: Context): MobileCarrier {
         return try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            val simOperator = tm?.simOperator ?: ""
-            when (simOperator) {
-                "43211", "43219" -> MobileCarrier.MCI
-                "43235" -> MobileCarrier.IRANCELL
-                "43220", "43221" -> MobileCarrier.RIGHTEL
-                else -> {
-                    val simName = (tm?.simOperatorName ?: "").lowercase()
-                    when {
-                        simName.contains("mci") || simName.contains("hamrah") -> MobileCarrier.MCI
-                        simName.contains("irancell") || simName.contains("mtn") -> MobileCarrier.IRANCELL
-                        simName.contains("rightel") -> MobileCarrier.RIGHTEL
-                        else -> MobileCarrier.UNKNOWN
-                    }
+            val byOperator = carrierFromOperator(tm?.simOperator)
+            if (byOperator != MobileCarrier.UNKNOWN) {
+                byOperator
+            } else {
+                val simName = (tm?.simOperatorName ?: "").lowercase()
+                when {
+                    simName.contains("mci") || simName.contains("hamrah") -> MobileCarrier.MCI
+                    simName.contains("irancell") || simName.contains("mtn") -> MobileCarrier.IRANCELL
+                    simName.contains("rightel") -> MobileCarrier.RIGHTEL
+                    else -> MobileCarrier.UNKNOWN
                 }
             }
         } catch (_: Exception) {

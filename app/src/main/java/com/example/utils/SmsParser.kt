@@ -302,6 +302,15 @@ object SmsParser {
         return norm.matches(Regex("""09\d{9}"""))
     }
 
+    private val carrierPhoneAddress = Regex("""\+?[0-9][0-9 ()-]*""")
+
+    /** Formatting is allowed; a sender label with embedded digits is not a carrier phone. */
+    fun normalizeCarrierPhone(sender: String): String? {
+        val address = normalizeDigits(sender).trim()
+        if (!carrierPhoneAddress.matches(address)) return null
+        return normalizePhoneNumber(address).takeIf { it.matches(Regex("09[0-9]{9}")) }
+    }
+
     /**
      * Checks if current time is within the evening UTCMS automated OTP issuance window (17:30 to 08:00).
      */
@@ -328,8 +337,8 @@ object SmsParser {
     }
 
     /**
-     * Extracts a 6-digit numeric OTP code strictly from coordinated UTCMS/BarPro senders.
-     * Rejects uncoordinated/blank senders, bank/ad content, and non-6-digit numbers.
+     * Extracts OTPs strictly from coordinated UTCMS/BarPro senders.
+     * Five-digit codes require OTP context; six-digit legacy templates remain supported.
      */
     fun extractOtp(messageBody: String, sender: String = ""): String? {
         val normMsg = normalizeDigits(messageBody)

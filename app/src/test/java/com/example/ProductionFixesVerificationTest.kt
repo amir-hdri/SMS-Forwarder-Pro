@@ -81,12 +81,12 @@ class ProductionFixesVerificationTest {
     }
 
     @Test
-    fun serverClockCalibratesIranDstSkewAndRejectsTrulyExpiredMessages() = runBlocking {
+    fun serverClockCalibratesWithoutRenewingExpiredCarrierTimestamps() = runBlocking {
         shadowOf(context).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
         val phoneNowMs = System.currentTimeMillis()
         val serverOffsetMs = 3_600_000L // Real server UTC is 1 hour ahead of phone's broken DST clock
 
-        // Uncalibrated arrival carries phone's broken UTC; HTTP 410 Date header calibrates and retries once.
+        // Date can calibrate the comparison clock, but HTTP 410 cannot make this SMS fresh.
         val rfc1123 = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("GMT")
         }
@@ -137,32 +137,26 @@ class ProductionFixesVerificationTest {
                 encryptedBody = "v2:${enc.iv}:${enc.ciphertext}"
             )
         )
-        ServerClock.markLogCaptured(logId)
-
         val repo = SmsForwardRepository(db, client = SmsForwarderClient(http, appContext = context), appContext = context)
         val result = repo.transmitPendingLog(logId)
-        assertTrue("HTTP 410 due to 1h phone DST skew should calibrate from Date header and succeed on retry", result.isSuccess)
-        assertEquals(2, calls.get())
-        assertTrue("Second attempt must carry calibrated real UTC timestamp", seenTimestamps[1] >= phoneNowMs + serverOffsetMs - 15_000L)
+        assertEquals(410, result.httpStatusCode)
+        assertEquals(1, calls.get())
+        assertEquals(listOf(phoneNowMs), seenTimestamps)
+        assertEquals(phoneNowMs, repo.getLogById(logId)?.receivedTimestamp)
+        assertTrue(kotlin.math.abs(ServerClock.currentSkewMs(context) - serverOffsetMs) < 3_000L)
+    }
 
-        // Truly expired SMS (captured >300s ago monotonically) must never be renewed.
-        val serverNowCheck = System.currentTimeMillis() + serverOffsetMs
-        ServerClock.markLogCaptured(logId, elapsedRealtimeMs = 1_000L)
-        val rejected = ServerClock.correctTimestampAfterClockRejection(
-            logId = logId,
-            originalTimestampMs = System.currentTimeMillis(),
-            serverDateMs = serverNowCheck,
-            nowElapsedMs = 310_000L
-        )
-        assertNull("Actually expired >300s SMS must return null and stay rejected", rejected)
-
-        // After calibration, resolveSmsArrivalTimestamp snaps a 1h-skewed SMSC timestamp to calibrated server time.
-        val resolvedArrival = ServerClock.resolveSmsArrivalTimestamp(
-            context = context,
-            smsTimestampMs = System.currentTimeMillis(),
-            systemArrivalMs = System.currentTimeMillis()
-        )
-        assertTrue(kotlin.math.abs(resolvedArrival - (System.currentTimeMillis() + serverOffsetMs)) < 15_000L)
+    @Test fun unambiguousOldCarrierTimestampIsNotReplacedByArrivalTime() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
+        val repo = SmsForwardRepository(db, SmsForwarderClient(OkHttpClient.Builder().addInterceptor {
+            throw AssertionError("An expired carrier message must not reach HTTP")
+        }.build()), context)
+        repo.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+            driverPhone = "09120000001", authHeaderValue = "a".repeat(64)))
+        val delayed = System.currentTimeMillis() - 480_000L
+        val log = repo.processIncomingSms("20007777", "کد ورود بارنامه: ۷۸۱۲۳۴", delayed)
+        assertEquals(ForwardStatus.SKIPPED, log.status)
+        assertEquals(delayed, log.receivedTimestamp)
     }
 
     @Test

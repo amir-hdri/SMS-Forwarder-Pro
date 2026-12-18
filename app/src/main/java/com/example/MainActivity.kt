@@ -223,7 +223,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
         val message = when (enrollmentStatus) {
             com.example.enrollment.EnrollmentStatus.ACTIVATING -> "در حال فعال‌سازی امن از پنل بارپرو…"
             com.example.enrollment.EnrollmentStatus.NEEDS_PERMISSIONS -> "برای فعال‌سازی، مجوز دریافت و ارسال پیامک را تأیید کنید."
-            com.example.enrollment.EnrollmentStatus.ACTIVE -> "فعال‌سازی انجام شد؛ تأیید دریافت پیامک سلامت را در پنل بارپرو ببینید."
+            com.example.enrollment.EnrollmentStatus.ACTIVE -> "فعال‌سازی انجام شد؛ وضعیت اتصال به سرور را در پنل بارپرو ببینید."
             com.example.enrollment.EnrollmentStatus.FAILED -> "فعال‌سازی هنوز تأیید نشده است؛ وضعیت سیم‌کارت و پیام سامانه را بررسی کنید."
             else -> null
         }
@@ -373,6 +373,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
             if (isDriver) {
                 com.example.ui.screens.ManagedDriverScreen(
                     config = config, pendingCount = pendingCount,
+                    viewModel = viewModel,
                     onToggleMaster = { viewModel.toggleMasterSwitch(it) },
                     onOpenPermissions = { showPermissionsDialog = true },
                     onOpenBackgroundGuide = { showBackgroundGuideSheet = true }

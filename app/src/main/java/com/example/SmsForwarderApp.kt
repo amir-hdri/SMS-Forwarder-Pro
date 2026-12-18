@@ -31,7 +31,7 @@ class SmsForwarderApp : Application(), Configuration.Provider {
         // Reconcile before scheduling any outbox work; this never changes consent or identity.
         try {
             com.example.update.UpdateStore.getInstance(this).reconcileInstalledVersion(
-                com.example.update.AppUpdateManager(this, "").installedVersionCode())
+                com.example.update.AppUpdateManager(this, "").installedVersionCode(), this)
         } catch (error: Exception) {
             Log.w("SmsForwarderApp", "Update policy recovery deferred: ${error.javaClass.simpleName}")
         }

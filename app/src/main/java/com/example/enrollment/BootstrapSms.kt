@@ -8,6 +8,8 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import com.example.utils.CarrierDetector
+import com.example.utils.MobileCarrier
 import com.example.utils.PermissionHelper
 import com.example.utils.SmsParser
 
@@ -25,8 +27,8 @@ object BootstrapSms {
         return PREFIX + nonce
     }
 
-    fun send(context: Context, destination: String, nonce: String, driverPhone: String = ""): Boolean =
-        BootstrapSmsDispatch.send(context, destination, nonce, driverPhone)
+    fun send(context: Context, destination: String, nonce: String, driverPhone: String = "", force: Boolean = false): Boolean =
+        BootstrapSmsDispatch.send(context, destination, nonce, driverPhone, force = force)
 
     /**
      * SIMs whose own number is the driver phone.
@@ -57,7 +59,7 @@ object BootstrapSms {
     internal fun activationSubscriptions(context: Context, driverPhone: String): List<Int> {
         if (!PermissionHelper.isSendSmsGranted(context)) throw BootstrapSmsNotSent("مجوز ارسال پیامک را تأیید کنید.")
         val snapshot = simSnapshot(context)
-        return activationCandidates(snapshot.numbers, availableSubscriptions(context), driverPhone, snapshot.allEnumerated)
+        return activationCandidates(snapshot.numbers, availableSubscriptions(context), driverPhone, snapshot.allEnumerated, snapshot.carriers)
     }
 
     /** Pure SIM decision, unit-tested without a device: ids paired with each SIM's own number. */
@@ -73,10 +75,22 @@ object BootstrapSms {
         numbers: List<Pair<Int, String?>>,
         fallback: List<Int>,
         phone: String,
-        allSimsEnumerated: Boolean = true
+        allSimsEnumerated: Boolean = true,
+        carriers: List<Pair<Int, String?>> = emptyList()
     ): List<Int> {
         val matching = matchingSimIds(numbers, phone)
         if (matching.isNotEmpty()) return matching
+        return carrierPreferredOrder(
+            fallbackCandidates(numbers, fallback, phone, allSimsEnumerated), phone, carriers
+        )
+    }
+
+    private fun fallbackCandidates(
+        numbers: List<Pair<Int, String?>>,
+        fallback: List<Int>,
+        phone: String,
+        allSimsEnumerated: Boolean
+    ): List<Int> {
         if (phone.isNotBlank() && numbers.isNotEmpty()) {
             if (numbers.all { it.second != null }) {
                 if (!allSimsEnumerated) {
@@ -101,7 +115,34 @@ object BootstrapSms {
         return fallback
     }
 
-    private data class SimSnapshot(val numbers: List<Pair<Int, String?>>, val allEnumerated: Boolean)
+    /**
+     * When own numbers are unreadable, the platform still exposes each SIM's MCC/MNC.
+     * Prefer (never exclusively) the SIM whose operator group matches the entered
+     * number's carrier, so the first proof already leaves from a plausible SIM.
+     */
+    internal fun carrierPreferredOrder(
+        base: List<Int>,
+        phone: String,
+        carriers: List<Pair<Int, String?>>
+    ): List<Int> {
+        if (base.size < 2 || carriers.isEmpty()) return base
+        val normalized = SmsParser.normalizePhoneNumber(phone)
+        if (!normalized.matches(Regex("09[0-9]{9}"))) return base
+        val phoneCarrier = CarrierDetector.detectCarrierFromPhone(normalized)
+        if (phoneCarrier == MobileCarrier.UNKNOWN) return base
+        val byId = carriers.toMap()
+        val preferred = base.filter {
+            CarrierDetector.sameCarrierGroup(CarrierDetector.carrierFromOperator(byId[it]), phoneCarrier)
+        }
+        if (preferred.isEmpty() || preferred.size == base.size) return base
+        return preferred + base.filterNot { it in preferred }
+    }
+
+    private data class SimSnapshot(
+        val numbers: List<Pair<Int, String?>>,
+        val allEnumerated: Boolean,
+        val carriers: List<Pair<Int, String?>> = emptyList()
+    )
 
     private fun canReadOwnNumber(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -117,7 +158,9 @@ object BootstrapSms {
         if (active != null) {
             return SimSnapshot(
                 numbers = active.filter { it.subscriptionId >= 0 }.map { it.subscriptionId to ownNumber(subManager, it, canRead) },
-                allEnumerated = true
+                allEnumerated = true,
+                carriers = active.filter { it.subscriptionId >= 0 }
+                    .map { it.subscriptionId to carrierOperator(context, it.subscriptionId) }
             )
         }
         if (canRead) {
@@ -129,6 +172,12 @@ object BootstrapSms {
         }
         return SimSnapshot(emptyList(), allEnumerated = false)
     }
+
+    /** MCC/MNC of one subscription (e.g. "43211"); readable even when its own number is hidden. */
+    private fun carrierOperator(context: Context, subId: Int): String? = try {
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        tm?.createForSubscriptionId(subId)?.simOperator?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) { null }
 
     private fun activeSubscriptions(subManager: SubscriptionManager?): List<SubscriptionInfo>? = try {
         subManager?.activeSubscriptionInfoList?.takeIf { it.isNotEmpty() }
@@ -220,3 +269,29 @@ class BootstrapSmsNotSent(
     val needsSmsSelection: Boolean = false,
     val retryable: Boolean = true
 ) : IllegalStateException(message)
+
+/**
+ * Duplicate SMS broadcasts for the same carrier proof must prove only once.
+ * The first broadcast acquires the slot; identical redeliveries inside the
+ * window are skipped while the delayed unique Hub work still runs.
+ */
+internal object BootstrapProofDebounce {
+    internal const val WINDOW_MS = 60_000L
+
+    private var lastKey: String? = null
+    private var lastAtElapsedMs: Long = 0L
+
+    @Synchronized
+    fun tryAcquire(key: String, nowElapsedMs: Long): Boolean {
+        if (key == lastKey && nowElapsedMs - lastAtElapsedMs in 0 until WINDOW_MS) return false
+        lastKey = key
+        lastAtElapsedMs = nowElapsedMs
+        return true
+    }
+
+    @Synchronized
+    fun resetForTest() {
+        lastKey = null
+        lastAtElapsedMs = 0L
+    }
+}

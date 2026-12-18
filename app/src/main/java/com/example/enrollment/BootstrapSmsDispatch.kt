@@ -10,20 +10,22 @@ import org.json.JSONObject
 object BootstrapSmsDispatch {
     const val PROOF_TIMEOUT_MS = 90_000L
     data class State(val nonce: String, val attemptAt: Long, val attempts: Int,
-        val status: String, val retryAt: Long, val message: String?)
+        val status: String, val retryAt: Long, val message: String?,
+        val subscriptionCount: Int = 1)
 
     @Synchronized fun state(context: Context, nonce: String): State? {
         val document = SecureStorageManager.getInstance(context).getBootstrapSmsAttempt() ?: return null
         val json = JSONObject(document)
         if (json.getString("nonce") != nonce) return null
         return State(nonce, json.getLong("attempt_at"), json.getInt("attempts"), json.getString("status"),
-            json.optLong("retry_at"), json.optString("message").takeIf { it.isNotEmpty() })
+            json.optLong("retry_at"), json.optString("message").takeIf { it.isNotEmpty() },
+            json.optInt("subscription_count", 1).coerceAtLeast(1))
     }
 
     @Synchronized fun send(context: Context, destination: String, nonce: String,
-        driverPhone: String = ""): Boolean {
+        driverPhone: String = "", force: Boolean = false): Boolean {
         val previous = state(context, nonce)
-        if (previous != null && System.currentTimeMillis() < previous.retryAt) {
+        if (!force && previous != null && System.currentTimeMillis() < previous.retryAt) {
             return previous.status != "failed"
         }
         if ((previous?.attempts ?: 0) >= SmsDispatch.MAX_ATTEMPTS)
@@ -47,6 +49,7 @@ object BootstrapSmsDispatch {
             .put("attempts", (previous?.attempts ?: 0) + 1).put("status", "dispatching")
             .put("destination", destination).put("retry_at", attemptAt + SmsDispatch.RESULT_TIMEOUT_MS)
             .put("subscription_id", selected).put("driver_phone", driverPhone)
+            .put("subscription_count", subs.size.coerceAtLeast(1))
         val storage = SecureStorageManager.getInstance(context)
         storage.saveBootstrapSmsAttempt(pending.toString())
         val sent = SmsDispatch.bootstrapResultIntent(context, nonce, attemptAt, false)

@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.room.withTransaction
 import com.example.crypto.AesEncryptionUtils
 import com.example.crypto.SecureStorageManager
@@ -10,18 +11,32 @@ import com.example.data.model.ForwardConfig
 import com.example.data.model.ForwardFilterMode
 import com.example.data.model.ForwardLog
 import com.example.data.model.ForwardStatus
+import com.example.enrollment.DriverActivationRuntime
+import com.example.enrollment.EnrollmentContract
+import com.example.network.HeartbeatResult
+import com.example.network.ServerClock
 import com.example.network.ServerHealthMonitor
 import com.example.network.ServerHealthState
 import com.example.network.SmsForwarderClient
 import com.example.network.TransmissionResult
+import com.example.network.driverHealthProfileId
+import com.example.utils.CarrierDetector
+import com.example.utils.DriverSmsSubscription
 import com.example.utils.LogSanitizer
 import com.example.utils.SmsDispatch
+import com.example.utils.SmsParser
+import com.example.utils.SmsRelayHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,6 +54,28 @@ data class OtpInquiryExecutionResult(
     val message: String
 )
 
+/** Testable coalescing gate: only a successful ping suppresses duplicates for the window. */
+internal class DriverHeartbeatGate {
+    private var lastSuccess: Pair<ForwardConfig, Long>? = null
+
+    @Synchronized
+    fun isFresh(config: ForwardConfig, nowElapsedMs: Long): Boolean {
+        val recent = lastSuccess ?: return false
+        return recent.first == config && nowElapsedMs - recent.second < WINDOW_MS
+    }
+
+    @Synchronized
+    fun record(config: ForwardConfig, success: Boolean, nowElapsedMs: Long) {
+        if (success) lastSuccess = config to nowElapsedMs
+    }
+
+    companion object {
+        const val WINDOW_MS = 30_000L
+    }
+}
+
+internal enum class DriverSmsProbeResult { NOT_SENT, RECEIPT_UNCONFIRMED, CONFIRMED }
+
 class SmsForwardRepository(
     private val database: AppDatabase,
     private val client: SmsForwarderClient = SmsForwarderClient(),
@@ -46,6 +83,8 @@ class SmsForwardRepository(
 ) {
     private val deliveryLocks = com.example.utils.KeyedMutex<Long>()
     private val configAccessLock = Mutex()
+    private val driverHeartbeatLock = Mutex()
+    private val driverHeartbeatGate = DriverHeartbeatGate()
     @Volatile private var secureStorageBlocked = false
 
     private val secureStorage by lazy {
@@ -237,39 +276,97 @@ class SmsForwardRepository(
     }
 
     suspend fun checkServerHealth(context: Context): ServerHealthState {
-        val config = getConfig()
         if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
-            sendDriverLiveness(context, config)
             return performAuthenticatedDriverHealthCheck(context)
         }
+        val config = getConfig()
         if (!routineTrafficAllowed(context, config)) return serverHealthState.value
         val timestamp = System.currentTimeMillis()
         requireTransmissionAuthority(config, timestamp)
-        return ServerHealthMonitor.performHealthPing(context, config, client, guardedHttpClient(config, timestamp))
+        ServerHealthMonitor.performHealthPing(context, config, client, guardedHttpClient(config, timestamp))
+        return serverHealthState.value
     }
 
     /** Send an authenticated HTTP health check with current permission flags on DRIVER, using cellular egress when VPN is active. */
     suspend fun performAuthenticatedDriverHealthCheck(context: Context): ServerHealthState = withContext(Dispatchers.IO) {
-        val config = getConfig()
-        if (!routineTrafficAllowed(context, config) || BarProContract.configurationError(config) != null) {
-            return@withContext serverHealthState.value
+        pingDriverHealth(context, getConfig())
+        serverHealthState.value
+    }
+
+    private suspend fun pingDriverHealth(context: Context, config: ForwardConfig): TransmissionResult {
+        if (!routineTrafficAllowed(context, config)) {
+            return TransmissionResult(false, null, null, "ارسال پیامک غیرفعال است یا مجوزهای لازم داده نشده است.", "", false, 0)
         }
-        val timestamp = System.currentTimeMillis()
+        BarProContract.configurationError(config)?.let {
+            return TransmissionResult(false, null, null, it, "", false, 0)
+        }
+        val timestamp = ServerClock.calibratedNow(context)
         requireTransmissionAuthority(config, timestamp)
         val guarded = guardedHttpClient(config, timestamp)
+        suspend fun ping(httpClient: okhttp3.OkHttpClient): TransmissionResult =
+            ServerHealthMonitor.performHealthPing(context, config, client, httpClient) { result ->
+                withTransmissionAuthority(config, timestamp) {
+                    ServerHealthMonitor.recordHealthResult(context, config, result)
+                }
+            }
         if (com.example.network.CellularEgress.isVpnActive(context)) {
             val egress = com.example.network.CellularEgress.acquire(context, timeoutMs = 4_000L)
             if (egress != null) {
-                return@withContext egress.use { session ->
+                return egress.use { session ->
                     requireTransmissionAuthority(config, timestamp)
                     val boundClient = session.bind(guarded).newBuilder()
                         .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
                         .build()
-                    ServerHealthMonitor.performHealthPing(context, config, client, boundClient)
+                    ping(boundClient)
                 }
             }
         }
-        ServerHealthMonitor.performHealthPing(context, config, client, guarded)
+        return ping(guarded)
+    }
+
+    /** One intentional modem submission. Only the read-only receipt lookup may repeat. */
+    internal suspend fun testDriverSmsRoute(): DriverSmsProbeResult = withContext(Dispatchers.IO) {
+        val context = appContext ?: return@withContext DriverSmsProbeResult.NOT_SENT
+        if (com.example.BuildConfig.APP_ROLE != "DRIVER") return@withContext DriverSmsProbeResult.NOT_SENT
+        if (DriverActivationRuntime.isActivationStopped(context)) return@withContext DriverSmsProbeResult.NOT_SENT
+        val timestamp = ServerClock.calibratedNow(context)
+        val operation = currentCoroutineContext()
+        val config = withCurrentConfig { current ->
+            if (!current.setupCompleted || !routineTrafficAllowed(context, current) ||
+                BarProContract.configurationError(current) != null) return@withCurrentConfig null
+
+            val phone = SmsParser.normalizePhoneNumber(current.driverPhone)
+            val hubs = EnrollmentContract.hubNumbers(current,
+                com.example.BuildConfig.DEFAULT_HUB_PHONE_MCI, com.example.BuildConfig.DEFAULT_HUB_PHONE_IRANCELL)
+            val destination = CarrierDetector.resolveRoute(phone, hubs.mci, hubs.irancell, context).primaryNumber
+            val handedOff = SmsRelayHelper.sendFallbackSms(
+                context = context, destinationPhone = destination, driverId = current.driverId,
+                driverPhone = phone, code = "TEST", receivedTimestamp = timestamp,
+                webhookSecret = BarProContract.token(current), subscriptionId = DriverSmsSubscription.known(context, phone),
+                beforeHandoff = {
+                    operation.ensureActive()
+                    if (DriverActivationRuntime.isActivationStopped(context)) {
+                        throw CancellationException("Driver forwarding was stopped before SMS handoff")
+                    }
+                }
+            )
+            current.takeIf { handedOff }
+        } ?: return@withContext DriverSmsProbeResult.NOT_SENT
+
+        val guarded = guardedHttpClient(config, timestamp)
+        val confirmed = withTimeoutOrNull(20_000L) {
+            repeat(6) { attempt ->
+                if (attempt > 0) delay(2_000L)
+                val receipt = client.checkSmsProbeReceipt(config, timestamp, clientOverride = guarded)
+                if (receipt.isSuccess) {
+                    requireTransmissionAuthority(config, timestamp)
+                    return@withTimeoutOrNull true
+                }
+                if (receipt.httpStatusCode != 200) return@withTimeoutOrNull false
+            }
+            false
+        } == true
+        if (confirmed) DriverSmsProbeResult.CONFIRMED else DriverSmsProbeResult.RECEIPT_UNCONFIRMED
     }
 
     suspend fun triggerTestDisconnectAlert(context: Context) = withContext(Dispatchers.IO) {
@@ -325,11 +422,22 @@ class SmsForwardRepository(
      * and redacts sensitive data (OTP and phone numbers) in the persistent log.
      */
     suspend fun transmitPendingLog(logId: Long, fastTimeoutMs: Long? = null): TransmissionResult {
-        return if (fastTimeoutMs == null) deliveryLocks.withLock(logId) { transmitClaimedLog(logId, null) }
-        else kotlinx.coroutines.withTimeoutOrNull(fastTimeoutMs.coerceIn(250, 60_000)) {
-            deliveryLocks.withLock(logId) { transmitClaimedLog(logId, fastTimeoutMs) }
+        suspend fun transmit() = deliveryLocks.withLock(logId) {
+            try {
+                transmitClaimedLog(logId, fastTimeoutMs)
+            } catch (expired: OtpExpiredDuringHandoff) {
+                currentCoroutineContext().ensureActive()
+                updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, expired.message)
+                TransmissionResult(false, null, null, expired.message, "", false, 0)
+            }
+        }
+        return if (fastTimeoutMs == null) transmit()
+        else withTimeoutOrNull(fastTimeoutMs.coerceIn(250, 60_000)) {
+            transmit()
         } ?: TransmissionResult(false, null, null, "ارسال فوری تمام نشد؛ صف پایدار دوباره تلاش می‌کند.", "", false, fastTimeoutMs, isRetryable = true)
     }
+
+    private class OtpExpiredDuringHandoff : CancellationException("اعتبار کد پیامک به پایان رسیده است.")
 
     private suspend fun dispatchGsmRelay(
         logId: Long,
@@ -342,9 +450,6 @@ class SmsForwardRepository(
         if (context == null) {
             updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, "این پیامک برای رله GSM راننده معتبر نیست.")
             return TransmissionResult(false, null, null, "Context در دسترس نیست", "", false, 0)
-        }
-        if (log.status == ForwardStatus.SMS_SENT) {
-            return TransmissionResult(true, null, null, null, "", false, 0)
         }
         val waiting = log.status == ForwardStatus.SMS_DISPATCHED &&
             System.currentTimeMillis() - (log.lastRetryTimestamp ?: 0) in 0 until com.example.utils.SmsDispatch.RESULT_TIMEOUT_MS
@@ -378,20 +483,30 @@ class SmsForwardRepository(
                     responseSummary = summaryText, errorMessage = null)
                 database.forwardLogDao().updateLog(attemptLog)
                 try {
-                    requireTransmissionAuthority(config, log.receivedTimestamp)
+                    val operation = currentCoroutineContext()
+                    withTransmissionAuthority(config, log.receivedTimestamp) {
+                        handedToModem = SmsRelayHelper.sendFallbackSms(
+                            context = context, destinationPhone = destination, driverId = config.driverId,
+                            driverPhone = log.recipientPhone, code = code, receivedTimestamp = log.receivedTimestamp,
+                            webhookSecret = BarProContract.token(config),
+                            simSlot = Regex("SIM (\\d+)").find(log.simSlot)?.groupValues?.get(1)?.toIntOrNull()?.minus(1) ?: -1,
+                            subscriptionId = DriverSmsSubscription.id(log.simSlot),
+                            sentIntent = SmsDispatch.resultIntent(context, logId, attemptAt, false),
+                            deliveryIntent = SmsDispatch.resultIntent(context, logId, attemptAt, true),
+                            beforeHandoff = {
+                                operation.ensureActive()
+                                requireDriverForwardingIntent()
+                                requireFreshTimestamp(log.receivedTimestamp)
+                            }
+                        )
+                    }
                 } catch (cancelled: CancellationException) {
-                    // This checkpoint has not entered the modem; preserve its original owned queue record.
-                    withContext(NonCancellable) { database.forwardLogDao().updateLog(previousAttempt) }
+                    if (!handedToModem) withContext(NonCancellable) {
+                        SmsDispatch.cancelAttempt(context, logId, attemptAt)
+                        database.forwardLogDao().updateLog(previousAttempt)
+                    }
                     throw cancelled
                 }
-                handedToModem = com.example.utils.SmsRelayHelper.sendFallbackSms(
-                    context = context, destinationPhone = destination, driverId = config.driverId,
-                    driverPhone = log.recipientPhone, code = code, receivedTimestamp = log.receivedTimestamp,
-                    webhookSecret = BarProContract.token(config),
-                    simSlot = Regex("SIM (\\d+)").find(log.simSlot)?.groupValues?.get(1)?.toIntOrNull()?.minus(1) ?: -1,
-                    subscriptionId = com.example.utils.DriverSmsSubscription.id(log.simSlot),
-                    sentIntent = com.example.utils.SmsDispatch.resultIntent(context, logId, attemptAt, false),
-                    deliveryIntent = com.example.utils.SmsDispatch.resultIntent(context, logId, attemptAt, true))
                 if (!handedToModem) {
                     com.example.utils.SmsDispatch.cancelAttempt(context, logId, attemptAt)
                     attemptLog = attemptLog.copy(status = ForwardStatus.FAILED,
@@ -408,8 +523,25 @@ class SmsForwardRepository(
     }
 
     /** Suspension never lends a stopped or replaced private profile to an old transport attempt. */
-    private suspend fun requireTransmissionAuthority(expected: ForwardConfig, timestamp: Long) {
-        currentCoroutineContext().ensureActive()
+    private suspend fun requireTransmissionAuthority(expected: ForwardConfig, timestamp: Long) =
+        withTransmissionAuthority(expected, timestamp) { }
+
+    private fun requireDriverForwardingIntent() {
+        if (com.example.BuildConfig.APP_ROLE == "DRIVER" && appContext != null &&
+            DriverActivationRuntime.isActivationStopped(appContext)) {
+            throw CancellationException("Driver forwarding was explicitly stopped")
+        }
+    }
+
+    private fun requireFreshTimestamp(timestamp: Long) {
+        if (!BarProContract.isTimestampAcceptable(timestamp, ServerClock.calibratedNow(appContext))) {
+            throw OtpExpiredDuringHandoff()
+        }
+    }
+
+    private suspend fun withTransmissionAuthority(expected: ForwardConfig, timestamp: Long, action: () -> Unit) {
+        val operation = currentCoroutineContext()
+        operation.ensureActive()
         withCurrentConfig { current ->
             val unchanged = current.isMasterEnabled && current.userConsentGiven &&
                 current.deviceIdentifier == expected.deviceIdentifier && current.driverId == expected.driverId &&
@@ -420,10 +552,13 @@ class SmsForwardRepository(
                 current.hubIrancellPhoneNumber == expected.hubIrancellPhoneNumber &&
                 current.primarySmsRelayEnabled == expected.primarySmsRelayEnabled &&
                 current.enableSmsFallback == expected.enableSmsFallback &&
-                BarProContract.isTimestampAcceptable(timestamp, com.example.network.ServerClock.calibratedNow(appContext)) &&
                 (appContext == null || (com.example.utils.PermissionHelper.areForwardingPermissionsGranted(appContext) &&
                     !com.example.update.UpdateStore.getInstance(appContext).blockedByMandatoryUpdate))
             if (!unchanged) throw CancellationException("Forwarding authority changed before transport handoff")
+            requireDriverForwardingIntent()
+            requireFreshTimestamp(timestamp)
+            operation.ensureActive()
+            action()
         }
     }
 
@@ -457,12 +592,19 @@ class SmsForwardRepository(
                 durationMs = 0L
             )
 
-        val config = getConfig()
-        var activeLog = log
+        val activeLog = log
         if (activeLog.status == ForwardStatus.SUCCESS) {
             return@withContext TransmissionResult(true, activeLog.httpStatusCode, null, null, "", false, 0)
         }
         val isHubApp = com.example.BuildConfig.APP_ROLE == "HUB"
+        if (!isHubApp && activeLog.sender == "HEARTBEAT") {
+            val reason = "ارسال دوره‌ای پیامک سلامت متوقف شده است."
+            if (activeLog.status != ForwardStatus.SKIPPED) {
+                updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, reason)
+            }
+            return@withContext TransmissionResult(false, null, null, reason, "", false, 0)
+        }
+        val config = getConfig()
         val calibratedNow = com.example.network.ServerClock.calibratedNow(appContext)
         val updateStore = appContext?.let { com.example.update.UpdateStore.getInstance(it) }
         val earlyStopReason = when {
@@ -470,7 +612,6 @@ class SmsForwardRepository(
             !config.isMasterEnabled || !config.userConsentGiven -> "ارسال پیامک غیرفعال است."
             appContext != null && !com.example.utils.PermissionHelper.areForwardingPermissionsGranted(appContext) -> "مجوزهای لازم پیامک داده نشده است."
             activeLog.status == ForwardStatus.SKIPPED -> "این پیامک برای ارسال مجاز نیست."
-            !BarProContract.isTimestampAcceptable(activeLog.receivedTimestamp, calibratedNow) -> "اعتبار OTP به پایان رسیده یا ساعت دستگاه نادرست است."
             !isHubApp && activeLog.recipientPhone.isBlank() -> "گیرنده این پیامک قدیمی ثبت نشده؛ ارسال امن ممکن نیست."
             else -> null
         }
@@ -488,8 +629,10 @@ class SmsForwardRepository(
 
         val relayEnvelope = com.example.utils.SmsFallbackEnvelope.parse(rawMessage)
         val isRelay = relayEnvelope != null
+        val sourceTimestamp = relayEnvelope?.timestampMs ?: log.receivedTimestamp
 
         val recipientStopReason = when {
+            !BarProContract.isTimestampAcceptable(sourceTimestamp, calibratedNow) -> "اعتبار کد پیامک به پایان رسیده است."
             !isRelay && !isHubApp && log.recipientPhone != com.example.utils.SmsParser.normalizePhoneNumber(config.driverPhone) -> "شماره راننده از زمان دریافت پیامک تغییر کرده است."
             else -> BarProContract.configurationError(config, requireRecipient = !isRelay && !isHubApp)
         }
@@ -500,24 +643,23 @@ class SmsForwardRepository(
 
         val activeRules = database.filterRuleDao().getActiveRules()
         val matchedRule = activeRules.firstOrNull { it.label == log.matchedRuleLabel || it.matches(log.sender, rawMessage) }
-        requireTransmissionAuthority(config, log.receivedTimestamp)
+        requireTransmissionAuthority(config, sourceTimestamp)
 
-        // 1. Cellular Health Check or In-Flight/Sent GSM packets: Handled by GSM relay
+        val awaitingGsmReceipt = !isHubApp && log.status in setOf(ForwardStatus.SMS_SENT, ForwardStatus.SMS_DELIVERED)
+
+        // Recover attempts that have not been acknowledged by the modem.
         val isGsmPacket = com.example.BuildConfig.APP_ROLE == "DRIVER" &&
-            (rawMessage in setOf("HEALTH_CHECK", "TEST") ||
-             log.sender == "HEARTBEAT" ||
-             log.status in setOf(ForwardStatus.SMS_DISPATCHED, ForwardStatus.SMS_SENT))
+            log.status == ForwardStatus.SMS_DISPATCHED
 
         if (isGsmPacket) {
-            val code = if (rawMessage in setOf("HEALTH_CHECK", "TEST")) rawMessage
-                else com.example.utils.SmsParser.extractOtp(rawMessage, log.sender) ?: rawMessage
+            val code = com.example.utils.SmsParser.extractOtp(rawMessage, log.sender) ?: rawMessage
             return@withContext dispatchGsmRelay(logId, log, config, code, isFallback = false)
         }
 
         // Hub is a pure relay: the coordinated-sender and OTP gates apply to DRIVER only.
         if (!isRelay && !isHubApp && (!com.example.utils.SmsParser.isWhitelistedSender(activeLog.sender) ||
                 com.example.utils.SmsParser.extractOtp(rawMessage, activeLog.sender) == null)) {
-            val reason = "پیامک از شماره هماهنگ‌شده یا دارای کد ۶ رقمی معتبر نیست."
+            val reason = "پیامک از شماره هماهنگ‌شده یا دارای کد معتبر نیست."
             updateClaimedLogStatus(logId, ForwardStatus.SKIPPED, reason)
             return@withContext TransmissionResult(false, null, null, reason, "", false, 0)
         }
@@ -533,7 +675,7 @@ class SmsForwardRepository(
             interceptors().add(0, okhttp3.Interceptor { chain ->
                 // Every HTTP retry passes this boundary, including one after backoff or network acquisition.
                 try {
-                    runBlocking { requireTransmissionAuthority(config, log.receivedTimestamp) }
+                    runBlocking { requireTransmissionAuthority(config, sourceTimestamp) }
                 } catch (cancelled: CancellationException) {
                     throw com.example.network.ForwardingAuthorityRevokedException(cancelled)
                 }
@@ -546,39 +688,44 @@ class SmsForwardRepository(
         // Cellular Egress Guard (Fail-closed against foreign VPN leak):
         // If device has an active VPN, route the forward request through the physical
         // Iranian cellular network using CellularEgress.
-        val httpConfig = if (!isRelay && com.example.BuildConfig.APP_ROLE == "DRIVER" &&
-            (config.primarySmsRelayEnabled || config.enableSmsFallback) && fastTimeoutMs == null) {
+        val mayUseGsm = !isRelay && !awaitingGsmReceipt && !isHubApp &&
+            (config.primarySmsRelayEnabled || config.enableSmsFallback)
+        val fastHttpBudget = fastTimeoutMs?.takeIf { mayUseGsm && it >= 750L }?.let { it - minOf(it / 3, 800L) }
+        val httpTimeout = fastHttpBudget ?: fastTimeoutMs
+        val httpConfig = if (awaitingGsmReceipt) {
+            config.copy(timeoutSeconds = config.timeoutSeconds.coerceAtMost(8), maxRetries = 0)
+        } else if (mayUseGsm && fastTimeoutMs == null) {
             config.copy(timeoutSeconds = config.timeoutSeconds.coerceAtMost(8), maxRetries = config.maxRetries.coerceAtMost(1))
         } else {
             config
         }
         val vpnActive = appContext != null && com.example.network.CellularEgress.isVpnActive(appContext)
-        suspend fun sendHttpAttempt(attemptTimestamp: Long): TransmissionResult = try {
+        suspend fun postOn(transport: okhttp3.OkHttpClient, timeout: Long?): TransmissionResult {
+            if (awaitingGsmReceipt) {
+                val code = requireNotNull(SmsParser.extractOtp(rawMessage, activeLog.sender))
+                val receipt = client.checkOtpReceipt(httpConfig, code, sourceTimestamp, transport)
+                if (receipt.isSuccess || receipt.httpStatusCode in setOf(401, 403, 429)) return receipt
+                // If the Hub has not uploaded the packet, direct HTTP can recover it under the same identity.
+            }
+            return if (isRelay) {
+                client.relayGatewaySms(activeLog.sender, rawMessage, httpConfig, timeout, transport)
+            } else {
+                client.forwardMessage(
+                    sender = activeLog.sender, messageBody = rawMessage, timestamp = sourceTimestamp,
+                    config = httpConfig, matchedRule = matchedRule, simSlot = activeLog.simSlot,
+                    fastTimeoutMs = timeout, clientOverride = transport
+                )
+            }
+        }
+        suspend fun sendHttpAttempt(): TransmissionResult = try {
             if (vpnActive) {
-                val acquireTimeout = fastTimeoutMs?.let { minOf(1_500L, it / 2) } ?: 4_000L
+                val acquisitionStarted = System.nanoTime()
+                val acquireTimeout = httpTimeout?.let { minOf(1_500L, it / 2) } ?: 4_000L
                 val egressSession = com.example.network.CellularEgress.acquire(appContext!!, timeoutMs = acquireTimeout)
                 if (egressSession != null) {
                     egressSession.use { session ->
-                        if (isRelay) {
-                            client.relayGatewaySms(
-                                sender = activeLog.sender,
-                                envelopeText = rawMessage,
-                                config = httpConfig,
-                                fastTimeoutMs = fastTimeoutMs,
-                                clientOverride = session.bind(driverHttpClient)
-                            )
-                        } else {
-                            client.forwardMessage(
-                                sender = activeLog.sender,
-                                messageBody = rawMessage,
-                                timestamp = attemptTimestamp,
-                                config = httpConfig,
-                                matchedRule = matchedRule,
-                                simSlot = activeLog.simSlot,
-                                fastTimeoutMs = fastTimeoutMs,
-                                clientOverride = session.bind(driverHttpClient)
-                            )
-                        }
+                        val elapsed = (System.nanoTime() - acquisitionStarted) / 1_000_000L
+                        postOn(session.bind(driverHttpClient), httpTimeout?.minus(elapsed))
                     }
                 } else {
                     TransmissionResult(
@@ -593,26 +740,7 @@ class SmsForwardRepository(
                     )
                 }
             } else {
-                if (isRelay) {
-                    client.relayGatewaySms(
-                        sender = activeLog.sender,
-                        envelopeText = rawMessage,
-                        config = httpConfig,
-                        fastTimeoutMs = fastTimeoutMs,
-                        clientOverride = driverHttpClient
-                    )
-                } else {
-                    client.forwardMessage(
-                        sender = activeLog.sender,
-                        messageBody = rawMessage,
-                        timestamp = attemptTimestamp,
-                        config = httpConfig,
-                        matchedRule = matchedRule,
-                        simSlot = activeLog.simSlot,
-                        fastTimeoutMs = fastTimeoutMs,
-                        clientOverride = driverHttpClient
-                    )
-                }
+                postOn(driverHttpClient, httpTimeout)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -629,23 +757,26 @@ class SmsForwardRepository(
             )
         }
 
-        var result = sendHttpAttempt(activeLog.receivedTimestamp)
-        if (!isRelay && !result.isSuccess && result.httpStatusCode in setOf(410, 422)) {
-            val correctedTs = com.example.network.ServerClock.correctTimestampAfterClockRejection(
-                logId = logId,
-                originalTimestampMs = activeLog.receivedTimestamp,
-                serverDateMs = result.serverDateMs
-            )
-            if (correctedTs != null) {
-                activeLog = activeLog.copy(receivedTimestamp = correctedTs)
-                database.forwardLogDao().updateLog(activeLog)
-                result = sendHttpAttempt(correctedTs)
+        // The HTTP call owns its deadline, including its body. A competing coroutine
+        // timeout here would discard a 401 or 429 whose headers have already arrived.
+        val result = sendHttpAttempt()
+
+        if (awaitingGsmReceipt) {
+            if (result.isSuccess) {
+                requireTransmissionAuthority(config, sourceTimestamp)
+                database.forwardLogDao().updateLog(log.copy(
+                    status = ForwardStatus.SUCCESS,
+                    forwardedTimestamp = System.currentTimeMillis(),
+                    httpStatusCode = result.httpStatusCode,
+                    responseSummary = "بارپرو ثبت همین کد را تأیید کرد.",
+                    errorMessage = null
+                ))
             }
+            return@withContext result
         }
 
         // 3. Cellular SMS Relay Fallback for Drivers if HTTP fails
-        if (!result.isSuccess && com.example.BuildConfig.APP_ROLE == "DRIVER" &&
-            (config.primarySmsRelayEnabled || config.enableSmsFallback)) {
+        if (!result.isSuccess && result.isRetryable && result.httpStatusCode != 429 && mayUseGsm) {
             if (appContext != null) {
                 ServerHealthMonitor.recordFailure(appContext, config.endpointUrl, result.errorMessage, config)
             }
@@ -657,7 +788,7 @@ class SmsForwardRepository(
         }
 
         if (result.isSuccess) {
-            ServerHealthMonitor.recordSuccess(appContext, config.endpointUrl, result.durationMs)
+            ServerHealthMonitor.recordSuccess(appContext, config.endpointUrl, result.durationMs, driverHealthProfileId(config))
         } else if (appContext != null) {
             ServerHealthMonitor.recordFailure(appContext, config.endpointUrl, result.errorMessage, config)
         }
@@ -694,6 +825,7 @@ class SmsForwardRepository(
         var retry = false
         var retryImmediately = false
         var revokeAttempt = false
+        var checkReceipt = false
         val handled = deliveryLocks.withLock(logId) {
             withContext(Dispatchers.IO) {
                 val log = database.forwardLogDao().getLogById(logId) ?: return@withContext false
@@ -708,12 +840,12 @@ class SmsForwardRepository(
                 val status = when {
                     expired -> ForwardStatus.SKIPPED
                     failed -> ForwardStatus.FAILED
-                    delivered && deliveryReport == SmsDispatch.DeliveryReport.DELIVERED -> ForwardStatus.SUCCESS
+                    delivered && deliveryReport == SmsDispatch.DeliveryReport.DELIVERED -> ForwardStatus.SMS_DELIVERED
                     else -> ForwardStatus.SMS_SENT
                 }
                 val summary = when {
                     expired || failed -> null
-                    status == ForwardStatus.SUCCESS -> "شبکه تحویل پیامک به گوشی هاب را تأیید کرد؛ ثبت سرور را در پنل بررسی کنید."
+                    status == ForwardStatus.SMS_DELIVERED -> "شبکه تحویل پیامک به هاب را تأیید کرد؛ در انتظار رسید سرور."
                     deliveryReport == SmsDispatch.DeliveryReport.PENDING -> "مرکز پیامک در حال تلاش برای تحویل به هاب است؛ رسید نهایی هنوز نرسیده است."
                     deliveryReport == SmsDispatch.DeliveryReport.UNCONFIRMED -> "وضعیت شبکه دریافت توسط هاب را تأیید نمی‌کند؛ ثبت سرور را در پنل بررسی کنید."
                     else -> "شبکه ارسال پیامک را تأیید کرد؛ در انتظار رسید تحویل هاب."
@@ -726,11 +858,8 @@ class SmsForwardRepository(
                 }
                 val recorded = database.forwardLogDao().recordSmsResult(logId, attemptAt, status,
                     System.currentTimeMillis(), summary, error) == 1
-                if (recorded && !failed && !expired && log.sender == "HEARTBEAT") {
-                    appContext?.getSharedPreferences("barpro_driver_health", Context.MODE_PRIVATE)?.edit()
-                        ?.putLong("last_modem_dispatch_ms", System.currentTimeMillis())?.apply()
-                }
-                revokeAttempt = recorded && (expired || failed || status == ForwardStatus.SUCCESS)
+                revokeAttempt = recorded && (expired || failed || status == ForwardStatus.SMS_DELIVERED)
+                checkReceipt = recorded && !expired && !failed
                 retry = recorded && failed && !expired && log.retryCount < com.example.utils.SmsDispatch.MAX_ATTEMPTS
                 retryImmediately = retry && !com.example.utils.SmsDispatch.isNetworkUnavailable(resultCode) &&
                     (delivered || log.retryCount == 1)
@@ -745,6 +874,7 @@ class SmsForwardRepository(
             if (retryImmediately) transmitPendingLog(logId)
             appContext?.let { com.example.service.SmsSyncWorker.enqueue(it, logId, initialDelayMs = 10_000) }
         }
+        if (checkReceipt) appContext?.let { com.example.service.SmsSyncWorker.enqueue(it, logId, initialDelayMs = 5_000) }
         return handled
     }
 
@@ -777,8 +907,8 @@ class SmsForwardRepository(
     }
 
     /**
-     * Transactional Outbox Pattern with In-Memory Sliding-Window Deduplication:
-     * 1. Checks in-memory fingerprint cache to deduplicate simultaneous events from SmsReceiver and SmsNotificationListener.
+     * Transactional outbox for authoritative carrier events:
+     * 1. Deduplicates the recipient, fingerprint and source timestamp in Room.
      * 2. Inspects filtering criteria. If excluded or disabled, saves SKIPPED log.
      * 3. If valid for forwarding, inserts into Room with status PENDING inside database.withTransaction.
      * 4. Sanitizes visible log body and masks OTP.
@@ -792,7 +922,6 @@ class SmsForwardRepository(
     ): ForwardLog = withContext(Dispatchers.IO) {
         val captured = captureIncomingSms(sender, messageBody, receivedTimestamp, simSlot)
         if (!captured.created) return@withContext captured.log
-        com.example.network.ServerClock.markLogCaptured(captured.log.id)
         if (com.example.BuildConfig.APP_ROLE == "DRIVER") appContext?.let {
             com.example.utils.DriverSmsSubscription.remember(it, captured.log.recipientPhone, simSlot)
         }
@@ -805,9 +934,7 @@ class SmsForwardRepository(
         } catch (_: Exception) {
             updateLogStatus(captured.log.id, ForwardStatus.FAILED, "ارسال در صف پایدار باقی ماند؛ دوباره تلاش می‌شود.")
         }
-        val result = database.forwardLogDao().getLogById(captured.log.id) ?: captured.log
-        synchronized(dedupLock) { recentSmsLogs[captured.log.messageFingerprint] = result }
-        result
+        database.forwardLogDao().getLogById(captured.log.id) ?: captured.log
     }
 
     private suspend fun captureIncomingSms(
@@ -823,30 +950,13 @@ class SmsForwardRepository(
                 receivedTimestamp = receivedTimestamp, status = ForwardStatus.SKIPPED,
                 errorMessage = "تأیید سیم‌کارت از مسیر مستقل دریافت پیامک انجام می‌شود."), false)
         }
-        // Driver activation grants RECEIVE_SMS. Notifications lack subscription
-        // identity and must not win deduplication over the authoritative receiver.
-        if (com.example.BuildConfig.APP_ROLE == "DRIVER" && simSlot == "Notification Listener") {
+        // Notification time and title cannot establish a carrier timestamp or origin.
+        if (simSlot == "Notification Listener") {
             return@withContext CapturedSms(ForwardLog(sender = sender, messageBody = LogSanitizer.sanitize(messageBody),
                 receivedTimestamp = receivedTimestamp, status = ForwardStatus.SKIPPED,
                 errorMessage = "در انتظار دریافت مستقیم پیامک و شناسه سیم‌کارت"), false)
         }
         val fingerprint = com.example.utils.SmsParser.computeFingerprint(sender, messageBody)
-        val now = System.currentTimeMillis()
-
-        synchronized(dedupLock) {
-            val lastSeen = recentSmsTimestamps[fingerprint]
-            if (lastSeen != null && (now - lastSeen) < DEDUP_WINDOW_MS) {
-                val cached = recentSmsLogs[fingerprint]
-                if (cached != null) {
-                    android.util.Log.i(
-                        TAG,
-                        "Dual-capture redundant SMS ignored within ${now - lastSeen}ms | Sender: $sender | Cached Log ID: ${cached.id}"
-                    )
-                    return@withContext CapturedSms(cached, false)
-                }
-            }
-            recentSmsTimestamps[fingerprint] = now
-        }
 
         val config = try {
             getConfig()
@@ -867,16 +977,22 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(log)
             val resultLog = log.copy(id = id)
-            synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
             return@withContext CapturedSms(resultLog, false)
         }
         val relayEnvelope = com.example.utils.SmsFallbackEnvelope.parse(messageBody)
         val isRelay = relayEnvelope != null
+        val sourceTimestamp = relayEnvelope?.timestampMs ?: receivedTimestamp
 
         if (messageBody.trimStart().startsWith("BP1#") && relayEnvelope == null) {
             return@withContext CapturedSms(ForwardLog(sender = sender, messageBody = "[Invalid BP1 relay]",
                 receivedTimestamp = receivedTimestamp, status = ForwardStatus.SKIPPED,
                 errorMessage = "قالب یا اندازه پاکت BP1 معتبر نیست."), false)
+        }
+        if (relayEnvelope != null && (com.example.BuildConfig.APP_ROLE != "HUB" ||
+                SmsParser.normalizeCarrierPhone(sender) != relayEnvelope.phone)) {
+            return@withContext CapturedSms(ForwardLog(sender = sender, messageBody = "[Invalid BP1 origin]",
+                receivedTimestamp = sourceTimestamp, status = ForwardStatus.SKIPPED,
+                errorMessage = "شماره فرستندهٔ پیامک با پاکت راننده مطابقت ندارد."), false)
         }
         // Legacy Hubs can pre-filter with the shared secret. Device-scoped Hubs possess only their
         // own HTTP credential, so the authenticated gateway verifies the Driver HMAC authoritatively.
@@ -900,15 +1016,16 @@ class SmsForwardRepository(
                 )
                 val id = database.forwardLogDao().insertLog(log)
                 val resultLog = log.copy(id = id)
-                synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
                 android.util.Log.w(TAG, "Rejected BP1 envelope with invalid HMAC from $sender")
                 return@withContext CapturedSms(resultLog, false)
             }
         }
 
         val recipient = if (isRelay) relayEnvelope!!.phone else com.example.utils.SmsParser.normalizePhoneNumber(config.driverPhone)
-        database.forwardLogDao().findRecentCapture(fingerprint, recipient, receivedTimestamp - DEDUP_WINDOW_MS)
-            ?.let { return@withContext CapturedSms(it, false) }
+        val dao = database.forwardLogDao()
+        val previous = if (isRelay) dao.findRelayCapture(fingerprint, recipient)
+            else dao.findCapture(fingerprint, recipient, sourceTimestamp)
+        if (previous != null) return@withContext CapturedSms(previous, false)
 
         // 0. Strictly accept messages only from coordinated senders (or valid signed relay envelopes)
         // Hub role is a pure relay – any sender is allowed; whitelist gate applies only to DRIVER.
@@ -928,7 +1045,6 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(log)
             val resultLog = log.copy(id = id)
-            synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
             return@withContext CapturedSms(resultLog, false)
         }
 
@@ -949,7 +1065,6 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(log)
             val resultLog = log.copy(id = id)
-            synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
             return@withContext CapturedSms(resultLog, false)
         }
 
@@ -975,7 +1090,6 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(log)
             val resultLog = log.copy(id = id)
-            synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
             return@withContext CapturedSms(resultLog, false)
         }
 
@@ -1000,7 +1114,6 @@ class SmsForwardRepository(
                 )
                 val id = database.forwardLogDao().insertLog(log)
                 val resultLog = log.copy(id = id)
-                synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
                 return@withContext CapturedSms(resultLog, false)
             }
         }
@@ -1041,7 +1154,6 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(skipped)
             val resultLog = skipped.copy(id = id)
-            synchronized(dedupLock) { recentSmsLogs[fingerprint] = resultLog }
             return@withContext CapturedSms(resultLog, false)
         }
         val enc = AesEncryptionUtils.encrypt(messageBody, outboxKey)
@@ -1052,7 +1164,7 @@ class SmsForwardRepository(
             val initialLog = ForwardLog(
                 sender = sender,
                 messageBody = LogSanitizer.sanitize(messageBody), // Redacted for DB & UI
-                receivedTimestamp = receivedTimestamp,
+                receivedTimestamp = sourceTimestamp,
                 forwardedTimestamp = null,
                 status = ForwardStatus.PENDING,
                 matchedRuleLabel = ruleLabel,
@@ -1070,11 +1182,6 @@ class SmsForwardRepository(
             )
             val id = database.forwardLogDao().insertLog(initialLog)
             initialLog.copy(id = id)
-        }
-
-        // Cache in deduplication map
-        synchronized(dedupLock) {
-            recentSmsLogs[fingerprint] = insertedLog
         }
 
         CapturedSms(insertedLog, true)
@@ -1162,7 +1269,7 @@ class SmsForwardRepository(
         }
 
         if (transmission.isSuccess) {
-            ServerHealthMonitor.recordSuccess(appContext, config.endpointUrl, transmission.durationMs)
+            ServerHealthMonitor.recordSuccess(appContext, config.endpointUrl, transmission.durationMs, driverHealthProfileId(config))
         } else if (appContext != null) {
             ServerHealthMonitor.recordFailure(appContext, config.endpointUrl, transmission.errorMessage, config)
         }
@@ -1194,24 +1301,35 @@ class SmsForwardRepository(
         )
     }
 
-    suspend fun syncOfflinePendingLogs(): Int = withContext(Dispatchers.IO) {
+    suspend fun syncOfflinePendingLogs(): Int = recoverOfflinePendingLogs().confirmed
+
+    internal data class RecoveryResult(val confirmed: Int, val retryable: Boolean)
+
+    private val recoveryLock = Mutex()
+
+    internal suspend fun recoverOfflinePendingLogs(): RecoveryResult = recoveryLock.withLock {
         val config = getConfig()
-        if (!config.isMasterEnabled || config.endpointUrl.isBlank()) return@withContext 0
-
-        val pendingLogs = database.forwardLogDao().getPendingLogs(limit = 10)
-        val failedLogs = database.forwardLogDao().getFailedLogs(limit = 10)
-        val allLogsToSync = (pendingLogs + failedLogs).distinctBy { it.id }
-
-        if (allLogsToSync.isEmpty()) return@withContext 0
-
-        var successCount = 0
-        for (log in allLogsToSync) {
-            val result = transmitPendingLog(log.id)
-            if (result.isSuccess) {
-                successCount++
-            }
+        if (!config.isMasterEnabled || !config.userConsentGiven || config.endpointUrl.isBlank()) {
+            return@withLock RecoveryResult(0, false)
         }
-        successCount
+        val logs = database.forwardLogDao()
+        val through = logs.lastLogId()
+        val parallelism = if (com.example.BuildConfig.APP_ROLE == "HUB") 8 else 1
+        var after = 0L
+        var confirmed = 0
+        var retryable = false
+        while (after < through) {
+            val page = logs.getRecoveryPage(after, through, limit = 32)
+            if (page.isEmpty()) break
+            for (batch in page.chunked(parallelism)) {
+                requireTransmissionAuthority(config, ServerClock.calibratedNow(appContext))
+                val results = coroutineScope { batch.map { id -> async { transmitPendingLog(id) } }.awaitAll() }
+                confirmed += results.count { it.isSuccess && it.httpStatusCode != null }
+                retryable = retryable || results.any { it.isRetryable }
+            }
+            after = page.last()
+        }
+        RecoveryResult(confirmed, retryable)
     }
 
     suspend fun performHeartbeatAndCommandPoll(): com.example.network.HeartbeatResult = withContext(Dispatchers.IO) {
@@ -1228,12 +1346,7 @@ class SmsForwardRepository(
             false, null, null, 0L, "ارسال پیامک غیرفعال است یا مجوزهای لازم داده نشده است."
         )
         if (com.example.BuildConfig.APP_ROLE == "DRIVER") {
-            val handedToModem = sendDriverLiveness(context, config)
-            return@withContext com.example.network.HeartbeatResult(
-                isSuccess = false, httpCode = null, pendingCommand = null, durationMs = 0L,
-                errorMessage = if (handedToModem) "پیامک سلامت تحویل مودم شد؛ دریافت سرور تأیید نشده است."
-                    else "پیامک سلامت ارسال نشد؛ مجوزها و تنظیمات هاب را بررسی کنید."
-            )
+            return@withContext coalesceDriverHeartbeat(context, config)
         }
         val timestamp = System.currentTimeMillis()
         val deviceStatus = com.example.network.DeviceStatusHelper.getDeviceStatus(context)
@@ -1255,30 +1368,18 @@ class SmsForwardRepository(
         result
     }
 
-    private val driverHealthMutex = Mutex()
-    private suspend fun sendDriverLiveness(context: Context, config: ForwardConfig): Boolean = driverHealthMutex.withLock {
-        if (!config.isMasterEnabled || !config.userConsentGiven ||
-            !com.example.utils.PermissionHelper.areForwardingPermissionsGranted(context) ||
-            BarProContract.configurationError(config) != null) return@withLock false
-        val now = com.example.network.ServerClock.calibratedNow(context)
-        val prefs = context.getSharedPreferences("barpro_driver_health", Context.MODE_PRIVATE)
-        val previous = prefs.getLong("last_modem_dispatch_ms", 0)
-        val minimum = config.healthCheckIntervalMinutes.coerceIn(1, 60) * 60_000L - 30_000L
-        if (now - previous in 0 until minimum) return@withLock false
-        val phone = com.example.utils.SmsParser.normalizePhoneNumber(config.driverPhone)
-        val existing = database.forwardLogDao().getRecentDriverHeartbeat(phone, now - BarProContract.OTP_TTL_MS)
-        if (existing != null && existing.status in setOf(ForwardStatus.PENDING, ForwardStatus.FAILED, ForwardStatus.SMS_DISPATCHED)) {
-            return@withLock transmitPendingLog(existing.id).isSuccess
+    /** The service, alarm and maintenance worker can all wake for the same check. */
+    private suspend fun coalesceDriverHeartbeat(context: Context, config: ForwardConfig): HeartbeatResult =
+        driverHeartbeatLock.withLock {
+            if (driverHeartbeatGate.isFresh(config, SystemClock.elapsedRealtime())) {
+                return@withLock HeartbeatResult(false, null, null, 0L, "بررسی خودکار همین نوبت انجام شده است.")
+            }
+            val result = pingDriverHealth(context, config)
+            // Only a successful ping may suppress the next heartbeat; a failure
+            // must stay retryable immediately instead of looking "just checked".
+            driverHeartbeatGate.record(config, result.isSuccess, SystemClock.elapsedRealtime())
+            HeartbeatResult(result.isSuccess, result.httpStatusCode, null, result.durationMs, result.errorMessage)
         }
-        val enc = AesEncryptionUtils.encrypt("HEALTH_CHECK", requireNotNull(secureStorage).getOrCreateOutboxKey())
-        val subscription = com.example.utils.DriverSmsSubscription.known(context, phone)
-        val log = ForwardLog(sender = "HEARTBEAT", messageBody = "پیامک سلامت راننده", receivedTimestamp = now,
-            recipientPhone = phone, matchedRuleLabel = "سلامت راننده", simSlot = if (subscription >= 0) "SIM (Sub #$subscription)" else "SIM -1",
-            encryptedBody = "v2:${enc.iv}:${enc.ciphertext}",
-            messageFingerprint = com.example.utils.SmsParser.computeFingerprint("HEARTBEAT", "$phone:$now"))
-        val id = database.forwardLogDao().insertLog(log)
-        transmitPendingLog(id).isSuccess
-    }
 
     /**
      * Executes the retention policy manually or programmatically, deleting successful
@@ -1291,20 +1392,6 @@ class SmsForwardRepository(
 
     companion object {
         private const val TAG = "SmsForwardRepository"
-        private const val DEDUP_WINDOW_MS = 15_000L // 15 seconds window to absorb dual-capture broadcast + notification listener
-
-        // Thread-safe sliding LRU caches for deduplication
-        private val recentSmsTimestamps = object : LinkedHashMap<String, Long>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
-                return size > 50
-            }
-        }
-        private val recentSmsLogs = object : LinkedHashMap<String, ForwardLog>(50, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ForwardLog>?): Boolean {
-                return size > 50
-            }
-        }
-        private val dedupLock = Any()
         private val ingestionMutex = Mutex()
         private val transmissionMutex = Mutex()
 
@@ -1313,6 +1400,7 @@ class SmsForwardRepository(
 
         fun getInstance(context: Context): SmsForwardRepository {
             return INSTANCE ?: synchronized(this) {
+                INSTANCE?.let { return@synchronized it }
                 val database = AppDatabase.getDatabase(context)
                 val appCtx = context.applicationContext
                 val instance = SmsForwardRepository(database, client = SmsForwarderClient(appContext = appCtx), appContext = appCtx)

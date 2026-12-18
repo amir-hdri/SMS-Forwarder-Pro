@@ -37,7 +37,10 @@ abstract class HubProvisioningAssets : DefaultTask() {
       else value
     val server = selectedOrigin(URI(fields["server"] as String))
     val trusted = selectedOrigin(URI(trustedEndpoint.get()))
-    require((server.scheme == "https" || (server.scheme == "http" && server.host == "87.107.160.251" && server.port in listOf(-1, 80))) && server.host != null && server.userInfo == null &&
+    val allowedTransport = if (server.host == "87.107.160.251")
+      server.scheme == "http" && server.port in listOf(-1, 80)
+    else server.scheme == "https"
+    require(allowedTransport && server.host != null && server.userInfo == null &&
       server.rawQuery == null && server.fragment == null && server.path in listOf("", "/"))
     val serverPort = if (server.port == -1) (if (server.scheme == "https") 443 else 80) else server.port
     val trustedPort = if (trusted.port == -1) (if (trusted.scheme == "https") 443 else 80) else trusted.port
@@ -180,7 +183,7 @@ androidComponents {
         if (privateHubProfile.isPresent) profileFile.set(file(privateHubProfile.get()))
         checkoutRoot.set(rootDir.canonicalPath)
         notCompatibleWithConfigurationCache("Private capability/cache authorization uses the current invocation, never a captured prior flag")
-        trustedEndpoint.set(defaultEndpoint.ifBlank { "https://87.107.160.251/api/v1/otp/sms-forwarder" })
+        trustedEndpoint.set(defaultEndpoint.ifBlank { "http://87.107.160.251/api/v1/otp/sms-forwarder" })
         outputDirectory.set(layout.buildDirectory.dir("generated/privateHubAssets/${variant.name}"))
         outputs.upToDateWhen { false }
         outputs.cacheIf { false }

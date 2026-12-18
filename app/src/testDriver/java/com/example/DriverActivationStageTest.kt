@@ -16,7 +16,16 @@ import com.example.network.ServerHealthMonitor
 import com.example.network.ServerHealthState
 import com.example.network.ServerHealthStatus
 import com.example.network.SmsForwarderClient
+import com.example.network.driverHealthProfileId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,6 +40,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -126,10 +137,11 @@ class DriverActivationStageTest {
         )
         val grantNoHealth = store.deriveSnapshot(enrolled, ServerHealthState(), EnrollmentStatus.ACTIVE)
         assertEquals(DriverActivationStage.GRANT_WITHOUT_HEALTH, grantNoHealth.stage)
+        val profileId = driverHealthProfileId(enrolled)
 
         val ready = store.deriveSnapshot(
             enrolled,
-            ServerHealthState(status = ServerHealthStatus.CONNECTED, lastSuccessTimestamp = clock - 5_000L),
+            ServerHealthState(status = ServerHealthStatus.CONNECTED, lastSuccessTimestamp = clock - 5_000L, driverProfileId = profileId),
             EnrollmentStatus.ACTIVE
         )
         assertEquals(DriverActivationStage.READY, ready.stage)
@@ -137,14 +149,14 @@ class DriverActivationStageTest {
         clock += 1_300_000L
         val stale = DriverActivationStageStore(context) { clock }.deriveSnapshot(
             enrolled,
-            ServerHealthState(status = ServerHealthStatus.CONNECTED, lastSuccessTimestamp = 995_000L),
+            ServerHealthState(status = ServerHealthStatus.CONNECTED, lastSuccessTimestamp = 995_000L, driverProfileId = profileId),
             EnrollmentStatus.ACTIVE
         )
         assertEquals(DriverActivationStage.STALE, stale.stage)
 
         val disconnected = DriverActivationStageStore(context) { clock }.deriveSnapshot(
             enrolled,
-            ServerHealthState(status = ServerHealthStatus.DISCONNECTED, lastErrorMessage = "خطای شبکه"),
+            ServerHealthState(status = ServerHealthStatus.DISCONNECTED, lastErrorMessage = "خطای شبکه", driverProfileId = profileId),
             EnrollmentStatus.ACTIVE
         )
         assertEquals(DriverActivationStage.STALE, disconnected.stage)
@@ -226,6 +238,7 @@ class DriverActivationStageTest {
             store.updateTrace {
                 it.copy(
                     lastStage = DriverActivationStage.READY,
+                    healthProfileId = result.driverProfileId,
                     firstHealthReceiptAtMs = result.lastSuccessTimestamp,
                     lastHealthObservedAtMs = result.lastSuccessTimestamp
                 )
@@ -244,6 +257,62 @@ class DriverActivationStageTest {
             serverThread.join(1000)
             db.close()
         }
+    }
+
+    @Test fun aLateHealthReplyCannotConfirmAReplacementDriverProfile() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val requestSent = CountDownLatch(1)
+        val replyAllowed = CountDownLatch(1)
+        val client = SmsForwarderClient(OkHttpClient.Builder().addInterceptor { chain ->
+            requestSent.countDown()
+            check(replyAllowed.await(5, TimeUnit.SECONDS))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .body("""{"success":true,"status":"ready"}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build())
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val repository = SmsForwardRepository(db, client, context)
+        try {
+            repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+                setupCompleted = true, driverPhone = "09120000001", authHeaderValue = "a".repeat(64)))
+            val health = async(Dispatchers.Default) { runCatching { repository.performHeartbeatAndCommandPoll() } }
+            try {
+                assertTrue("The original profile sent a request", requestSent.await(5, TimeUnit.SECONDS))
+                repository.updateConfig { it.copy(driverPhone = "09120000002") }
+            } finally {
+                replyAllowed.countDown()
+            }
+            val outcome = health.await()
+            assertEquals("A stale response must not publish readiness", ServerHealthStatus.UNKNOWN,
+                repository.serverHealthState.value.status)
+            assertTrue(outcome.exceptionOrNull() is CancellationException)
+        } finally { db.close() }
+    }
+
+    @Test fun anEarlierReceiptAndPersistedReadinessDoNotFollowAReplacementDriver() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val client = SmsForwarderClient(OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .body("""{"success":true,"status":"ready"}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build())
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val repository = SmsForwardRepository(db, client, context)
+        try {
+            val original = ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+                setupCompleted = true, driverPhone = "09120000001", authHeaderValue = "a".repeat(64))
+            repository.saveConfig(original)
+            val runtime = com.example.enrollment.DriverActivationRuntime.get(context)
+            assertTrue(repository.performHeartbeatAndCommandPoll().isSuccess)
+            assertEquals(DriverActivationStage.READY, runtime.refreshStageSnapshot(repository.getConfig()).stage)
+
+            val replacement = repository.updateConfig { it.copy(driverPhone = "09120000002") }
+            assertEquals(DriverActivationStage.GRANT_WITHOUT_HEALTH, runtime.refreshStageSnapshot(replacement).stage)
+            ServerHealthMonitor.reset()
+            assertEquals(DriverActivationStage.GRANT_WITHOUT_HEALTH, runtime.refreshStageSnapshot(replacement).stage)
+        } finally { db.close() }
     }
 
     @Test fun unmatchedRegistrationIsNotShadowedByStopAfterActivateAttemptAndResetClearsPriorHealth() {

@@ -177,4 +177,42 @@ class BootstrapActivationSimTest {
         assertFalse("Challenge 403 must not blame another SIM before SMS was sent", challengeMsg.contains("سیم‌کارت دیگری"))
         assertTrue(proveMsg.contains("سیم‌کارت دیگری"))
     }
+
+    @Test
+    fun `unreadable numbers prefer the SIM whose MCC MNC matches the driver carrier`() {
+        val sims = listOf(1 to null, 2 to null)
+        assertEquals(
+            listOf(2, 1),
+            BootstrapSms.activationCandidates(
+                sims, fallback = listOf(1, 2), phone = driver,
+                carriers = listOf(1 to "43235", 2 to "43211")
+            )
+        )
+    }
+
+    @Test
+    fun `unreadable numbers prefer the Irancell SIM for an Irancell driver number`() {
+        val sims = listOf(1 to null, 2 to null)
+        val carriers = listOf(1 to "43235", 2 to "43211")
+        assertEquals(
+            listOf(1, 2),
+            BootstrapSms.activationCandidates(sims, fallback = listOf(2, 1), phone = "09350000002", carriers = carriers)
+        )
+        assertEquals(
+            listOf(1, 2),
+            BootstrapSms.activationCandidates(sims, fallback = listOf(1, 2), phone = "09350000002", carriers = carriers)
+        )
+    }
+
+    @Test
+    fun `unknown MCC MNC keeps the fallback order`() {
+        val sims = listOf(1 to null, 2 to null)
+        assertEquals(
+            listOf(1, 2),
+            BootstrapSms.activationCandidates(
+                sims, fallback = listOf(1, 2), phone = driver,
+                carriers = listOf(1 to "99999", 2 to null)
+            )
+        )
+    }
 }

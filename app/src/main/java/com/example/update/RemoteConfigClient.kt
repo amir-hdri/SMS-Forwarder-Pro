@@ -1,5 +1,6 @@
 package com.example.update
 
+import com.example.network.ManagedTransport
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -37,8 +38,9 @@ class RemoteConfigClient(
                 )
             }
             val document = try {
-                val request = Request.Builder().url(url).header("User-Agent", AppUpdateManager.USER_AGENT).build()
-                httpClient.newCall(request).execute().use { response ->
+                val request = Request.Builder().url(ManagedTransport.endpoint(url))
+                    .header("User-Agent", AppUpdateManager.USER_AGENT).build()
+                ManagedTransport.assetClient(httpClient, request.url).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         return@withContext ConfigFetch.Failed("دریافت تنظیمات ناموفق بود (HTTP ${response.code}).")
                     }

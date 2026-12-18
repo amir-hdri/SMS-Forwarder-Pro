@@ -1,6 +1,7 @@
 package com.example.network
 
 import android.content.Context
+import com.example.BuildConfig
 import com.example.data.model.ForwardConfig
 import com.example.service.ServerHealthNotifier
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 enum class ServerHealthStatus {
     CONNECTED,      // Server is online, responding with 200 OK
@@ -29,7 +31,8 @@ data class ServerHealthState(
     val lastLatencyMs: Long = 0L,
     val lastErrorMessage: String? = null,
     val endpointUrl: String = "",
-    val isAlertActive: Boolean = false
+    val isAlertActive: Boolean = false,
+    val driverProfileId: String? = null
 ) {
     val statusLabelFa: String get() = when (status) {
         ServerHealthStatus.CONNECTED -> "متصل و آنلاین"
@@ -51,8 +54,8 @@ object ServerHealthMonitor {
         _healthState.value = ServerHealthState()
     }
 
-    fun recordSuccess(context: Context?, endpointUrl: String, latencyMs: Long = 0L) {
-        val currentState = _healthState.value
+    fun recordSuccess(context: Context?, endpointUrl: String, latencyMs: Long = 0L, driverProfileId: String? = null) {
+        val currentState = _healthState.value.takeIf { it.driverProfileId == driverProfileId } ?: ServerHealthState()
         val wasAlertActive = currentState.isAlertActive
 
         _healthState.value = currentState.copy(
@@ -63,7 +66,8 @@ object ServerHealthMonitor {
             lastLatencyMs = latencyMs,
             lastErrorMessage = null,
             endpointUrl = endpointUrl,
-            isAlertActive = false
+            isAlertActive = false,
+            driverProfileId = driverProfileId
         )
 
         if (wasAlertActive && context != null) {
@@ -77,7 +81,8 @@ object ServerHealthMonitor {
         errorMessage: String?,
         config: ForwardConfig
     ) {
-        val currentState = _healthState.value
+        val profileId = driverHealthProfileId(config)
+        val currentState = _healthState.value.takeIf { it.driverProfileId == profileId } ?: ServerHealthState()
         val newFailures = currentState.consecutiveFailures + 1
         val shouldShowAlert = config.enableHealthAlertNotification &&
                 config.isMasterEnabled &&
@@ -89,7 +94,8 @@ object ServerHealthMonitor {
             consecutiveFailures = newFailures,
             lastErrorMessage = errorMessage,
             endpointUrl = endpointUrl,
-            isAlertActive = shouldShowAlert || currentState.isAlertActive
+            isAlertActive = shouldShowAlert || currentState.isAlertActive,
+            driverProfileId = profileId
         )
 
         if (shouldShowAlert) {
@@ -107,11 +113,12 @@ object ServerHealthMonitor {
         context: Context,
         config: ForwardConfig,
         client: SmsForwarderClient,
-        clientOverride: okhttp3.OkHttpClient? = null
-    ): ServerHealthState = withContext(Dispatchers.IO) {
+        clientOverride: okhttp3.OkHttpClient? = null,
+        publish: suspend (TransmissionResult) -> Unit = { recordHealthResult(context, config, it) }
+    ): TransmissionResult = withContext(Dispatchers.IO) {
         if (!config.isMasterEnabled || !config.userConsentGiven || config.endpointUrl.isBlank() ||
             com.example.update.UpdateStore.getInstance(context).blockedByMandatoryUpdate) {
-            return@withContext _healthState.value
+            return@withContext TransmissionResult(false, null, null, "پایش سلامت سرور غیرفعال است.", "", false, 0)
         }
 
         val permissions = mapOf(
@@ -120,14 +127,16 @@ object ServerHealthMonitor {
             "battery_optimization_ignored" to com.example.utils.PermissionHelper.isBatteryOptimizationIgnored(context)
         )
         val result = client.checkHealth(config, permissions, clientOverride)
+        publish(result)
+        result
+    }
 
+    internal fun recordHealthResult(context: Context, config: ForwardConfig, result: TransmissionResult) {
         if (result.isSuccess) {
-            recordSuccess(context, config.endpointUrl, result.durationMs)
+            recordSuccess(context, config.endpointUrl, result.durationMs, driverHealthProfileId(config))
         } else {
             recordFailure(context, config.endpointUrl, result.errorMessage, config)
         }
-
-        _healthState.value
     }
 
     fun startPeriodicMonitoring(
@@ -176,4 +185,13 @@ object ServerHealthMonitor {
             lastSuccessTimestamp = System.currentTimeMillis() - 1000 * 60 * 12
         )
     }
+}
+
+/** Bind observations to the credentialed profile without persisting its credential. */
+internal fun driverHealthProfileId(config: ForwardConfig): String? {
+    if (BuildConfig.APP_ROLE != "DRIVER" || config.driverPhone.isBlank()) return null
+    val parts = listOf(config.driverPhone, config.deviceIdentifier, config.driverId,
+        ManagedTransport.endpoint(config.endpointUrl), BarProContract.token(config))
+    return MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray())
+        .joinToString("") { "%02x".format(it) }
 }

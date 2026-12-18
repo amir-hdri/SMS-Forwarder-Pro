@@ -7,9 +7,11 @@ import com.example.data.model.ForwardConfig
 import com.example.data.repository.SmsForwardRepository
 import com.example.network.ServerHealthMonitor
 import com.example.network.ServerHealthStatus
+import com.example.network.driverHealthProfileId
 import com.example.utils.PermissionHelper
 import com.example.utils.SmsParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -18,6 +20,25 @@ import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
 
+/**
+ * Bounded immediate retry: a transient first-ping failure right after activation
+ * must not leave the driver looking connected without any heartbeat.
+ */
+internal suspend fun performHeartbeatWithImmediateRetry(
+    maxAttempts: Int = 3,
+    retryDelaysMs: List<Long> = listOf(2_000L, 5_000L),
+    wait: suspend (Long) -> Unit = { delay(it) },
+    heartbeat: suspend () -> Boolean
+): Boolean {
+    var attempt = 0
+    while (true) {
+        if (heartbeat()) return true
+        attempt++
+        if (attempt >= maxAttempts) return false
+        wait(retryDelaysMs.getOrElse(attempt - 1) { retryDelaysMs.lastOrNull() ?: 0L })
+    }
+}
+
 /** One activation owner shared by UI, background work and process-restart recovery. */
 class DriverActivationRuntime private constructor(private val context: Context) {
     private val repository = SmsForwardRepository.getInstance(context)
@@ -25,7 +46,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
     private val defaultEndpoint = BuildConfig.DEFAULT_ENDPOINT_URL.ifBlank { ForwardConfig().endpointUrl }
     private val server = EnrollmentContract.trustedServer(defaultEndpoint)
     private val baseHttp by lazy { okhttp3.OkHttpClient() }
-    private val client by lazy { BootstrapClient(server, baseHttp) }
+    private val client by lazy { BootstrapClient(server, baseHttp, appContext = context) }
     private val preferences = context.getSharedPreferences(IDENTITY_STORE, Context.MODE_PRIVATE)
     internal val stageStore = DriverActivationStageStore(context)
     val progress = MutableStateFlow<String?>(null)
@@ -52,7 +73,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
                     val boundClient = session.bind(baseHttp).newBuilder()
                         .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
                         .build()
-                    block(BootstrapClient(server, boundClient, poolConnections = false))
+                    block(BootstrapClient(server, boundClient, poolConnections = false, appContext = context))
                 }
             }
         }
@@ -116,6 +137,7 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         loadStage = { enrollment.withActiveOperation { storage.getPendingBootstrap() } },
         permissionsGranted = { PermissionHelper.areForwardingPermissionsGranted(context) },
         sendSms = { number, nonce, phone -> enrollment.withActiveOperation { BootstrapSms.send(context, number, nonce, phone) } },
+        forceSendSms = { number, nonce, phone -> enrollment.withActiveOperation { BootstrapSms.send(context, number, nonce, phone, force = true) } },
         progress = { value -> enrollment.withActiveOperation { progress.value = value } },
         smsState = { nonce -> enrollment.withActiveOperation { BootstrapSmsDispatch.state(context, nonce) } },
         onEvent = { event -> enrollment.withActiveOperation { handleBootstrapEvent(event) } }) }
@@ -143,20 +165,15 @@ class DriverActivationRuntime private constructor(private val context: Context) 
             runCatching { com.example.service.MaintenanceWorker.schedule(context) }
             runCatching { com.example.service.SmsForwarderService.startService(context) }
         }
-        repository.performHeartbeatAndCommandPoll()
-        val handoffAt = System.currentTimeMillis()
-        stageStore.updateTrace {
-            it.copy(firstHealthHandoffAtMs = it.firstHealthHandoffAtMs ?: handoffAt)
-        }
-        val health = runCatching { repository.performAuthenticatedDriverHealthCheck(context) }.getOrNull()
-        if (health != null && health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
-            stageStore.updateTrace {
-                it.copy(
-                    lastStage = DriverActivationStage.READY,
-                    firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
-                    lastHealthObservedAtMs = health.lastSuccessTimestamp
-                )
+        markHealthCheckHandoffIfPending()
+        try {
+            performHeartbeatWithImmediateRetry {
+                repository.performHeartbeatAndCommandPoll().isSuccess
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Activation already succeeded; the alarm/service heartbeat remains the backstop.
         }
         refreshStageSnapshot()
     }
@@ -411,20 +428,6 @@ class DriverActivationRuntime private constructor(private val context: Context) 
                     lastMessage = sanitized
                 )
             }
-            EnrollmentStatus.ACTIVE -> {
-                val health = ServerHealthMonitor.healthState.value
-                if (health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
-                    stageStore.updateTrace {
-                        it.copy(
-                            lastStage = DriverActivationStage.READY,
-                            lastFailureCategory = null,
-                            lastMessage = null,
-                            firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
-                            lastHealthObservedAtMs = health.lastSuccessTimestamp
-                        )
-                    }
-                }
-            }
             else -> Unit
         }
         refreshStageSnapshotNonBlocking()
@@ -444,17 +447,23 @@ class DriverActivationRuntime private constructor(private val context: Context) 
         val nonce = pendingBootstrap?.let { runCatching { JSONObject(it).optString("nonce") }.getOrNull() }?.takeIf { it.isNotBlank() }
         val smsAttempt = nonce?.let { runCatching { BootstrapSmsDispatch.state(context, it) }.getOrNull() }
         val health = ServerHealthMonitor.healthState.value
+        val profileId = driverHealthProfileId(effectiveConfig)
         val isEnrolled = effectiveConfig.driverPhone.isNotBlank() &&
             effectiveConfig.setupCompleted &&
             effectiveConfig.isMasterEnabled &&
             effectiveConfig.userConsentGiven
-        if (isEnrolled && health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
+        if (isEnrolled && profileId != null && health.driverProfileId == profileId &&
+                health.status == ServerHealthStatus.CONNECTED && health.lastSuccessTimestamp > 0L) {
             val trace = stageStore.loadTrace()
-            if ((trace.lastHealthObservedAtMs ?: 0L) < health.lastSuccessTimestamp) {
-                stageStore.updateTrace {
-                    it.copy(
+            if (trace.healthProfileId != profileId || (trace.lastHealthObservedAtMs ?: 0L) < health.lastSuccessTimestamp) {
+                stageStore.updateTrace { current ->
+                    current.copy(
                         lastStage = DriverActivationStage.READY,
-                        firstHealthReceiptAtMs = it.firstHealthReceiptAtMs ?: health.lastSuccessTimestamp,
+                        healthProfileId = profileId,
+                        lastFailureCategory = null,
+                        lastMessage = null,
+                        firstHealthReceiptAtMs = current.firstHealthReceiptAtMs?.takeIf { current.healthProfileId == profileId }
+                            ?: health.lastSuccessTimestamp,
                         lastHealthObservedAtMs = health.lastSuccessTimestamp
                     )
                 }

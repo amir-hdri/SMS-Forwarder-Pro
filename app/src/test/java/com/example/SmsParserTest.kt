@@ -68,8 +68,9 @@ class SmsParserTest {
         assertEquals("833282", SmsParser.extractOtp("کد شما 833282 است", sender = "7777000982"))
         assertEquals("833282", SmsParser.extractOtp("833282", sender = "10008545"))
 
-        // 4, 5, 7, 8-digit numbers must NOT be treated as OTPs
-        assertNull(SmsParser.extractOtp("کد تایید: 48291", sender = "7777000982"))
+        // A labeled five-digit code is supported, but an unlabeled number is still ambiguous.
+        assertEquals("48291", SmsParser.extractOtp("کد تایید: 48291", sender = "7777000982"))
+        assertNull(SmsParser.extractOtp("48291", sender = "7777000982"))
         assertNull(SmsParser.extractOtp("کد تایید: 4829", sender = "7777000982"))
         assertNull(SmsParser.extractOtp("کد تایید: 1234567", sender = "7777000982"))
 

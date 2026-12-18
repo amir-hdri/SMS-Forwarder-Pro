@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -225,5 +227,24 @@ class AutomaticDriverScreenTest {
         compose.waitForIdle()
         assertEquals(1, refreshClicks)
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun smsRouteTestIsSeparateFromServerHealthAndDisabledWhenForwardingIsOff() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        var config by mutableStateOf(ForwardConfig(driverPhone = "09120000001", setupCompleted = true,
+            isMasterEnabled = true, userConsentGiven = true))
+        compose.setContent {
+            MaterialTheme {
+                ManagedDriverScreen(config, {}, {}, {})
+            }
+        }
+
+        compose.onNodeWithTag("btn_refresh_driver_health").assertExists()
+        compose.onNodeWithTag("btn_test_driver_sms_route").performScrollTo().assertIsEnabled()
+
+        compose.runOnIdle { config = config.copy(isMasterEnabled = false, userConsentGiven = false) }
+
+        compose.onNodeWithTag("btn_test_driver_sms_route").performScrollTo().assertIsNotEnabled()
     }
 }

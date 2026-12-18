@@ -19,7 +19,7 @@ class MaintenanceWorker(context: Context, params: WorkerParameters) : CoroutineW
         HubInstallWorker.enqueue(applicationContext)
         HeartbeatAlarmManager.scheduleNext(applicationContext)
         AppDatabase.getDatabase(applicationContext).forwardLogDao()
-            .clearExpiredPayloads(System.currentTimeMillis() - (BarProContract.OTP_TTL_MS + BarProContract.IRAN_DST_OFFSET_MS))
+            .clearExpiredPayloads(com.example.network.ServerClock.calibratedNow(applicationContext) - BarProContract.OTP_TTL_MS)
         val repository = SmsForwardRepository.getInstance(applicationContext)
         val config = repository.getConfig()
         if (config.isMasterEnabled && config.userConsentGiven) {

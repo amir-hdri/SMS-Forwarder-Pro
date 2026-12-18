@@ -13,10 +13,20 @@ import com.example.crypto.SecureStorageManager
 import com.example.data.local.AppDatabase
 import com.example.data.model.ForwardConfig
 import com.example.data.model.ForwardLog
+import com.example.data.repository.DriverSmsProbeResult
 import com.example.data.repository.SmsForwardRepository
 import com.example.network.SmsForwarderClient
+import com.example.utils.SmsFallbackEnvelope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.Before
@@ -43,24 +53,33 @@ class DriverSubscriptionRelayTest {
             if (id == null) SmsManager.getDefault() else SmsManager.getSmsManagerForSubscriptionId(id)
         }
 
+    private fun probeClient(receipt: (Long) -> String = { "" }): SmsForwarderClient =
+        SmsForwarderClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            assertEquals("Only the test receipt may use HTTP in these GSM fixtures", "SMS_PROBE_STATUS", body.getString("event"))
+            assertEquals("09120000001", body.getString("driver_phone"))
+            val reply = receipt(body.getLong("probe_timestamp"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (reply.isEmpty()) 503 else 200).message("Probe status")
+                .body(reply.toResponseBody("application/json".toMediaType())).build()
+        }.build())
+
     @Before fun clearPreviousModemAndHealthObservations() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         ShadowSmsManager.setDefaultSmsSubscriptionId(1)
-        context.getSharedPreferences("barpro_driver_health", Application.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("barpro_driver_subscription", Application.MODE_PRIVATE).edit().clear().commit()
         shadowOf(manager(context)).clearLastSentTextMessageParams()
         for (id in listOf(1, 17, 18)) shadowOf(manager(context, id)).clearLastSentTextMessageParams()
     }
 
-    @Test @Config(sdk = [29, 34]) fun retryAndHealthKeepIncomingSubscriptionWithoutPhoneStateGrant() = runBlocking {
+    @Test @Config(sdk = [29, 34]) fun retryAndManualProbeKeepIncomingSubscriptionWithoutPhoneStateGrant() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
         shadowOf(context).denyPermissions(Manifest.permission.READ_PHONE_STATE)
         ShadowSmsManager.setDefaultSmsSubscriptionId(1)
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val repository = SmsForwardRepository(database, SmsForwarderClient(OkHttpClient.Builder().addInterceptor {
-            throw AssertionError("Driver relay cannot reach HTTP")
-        }.build()), context)
+        val repository = SmsForwardRepository(database, probeClient(), context)
         try {
             repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
                 setupCompleted = true, allowCleartextTransport = true, isEncryptionEnabled = false, driverPhone = "09120000001", authHeaderValue = "a".repeat(64),
@@ -76,43 +95,40 @@ class DriverSubscriptionRelayTest {
             @Suppress("DEPRECATION") val selected = shadowOf(manager(context, 17))
             assertNotNull("OTP must leave its original subscription", selected.lastSentTextMessageParams)
             selected.clearLastSentTextMessageParams()
-            repository.performHeartbeatAndCommandPoll()
-            assertTrue("Health must use the same subscription as OTP", selected.lastSentTextMessageParams.text.contains("HEALTH_CHECK"))
+            assertEquals(DriverSmsProbeResult.RECEIPT_UNCONFIRMED, repository.testDriverSmsRoute())
+            assertEquals("The explicit probe must use the same subscription as OTP", "TEST",
+                SmsFallbackEnvelope.parse(selected.lastSentTextMessageParams.text)?.code)
             @Suppress("DEPRECATION") val other = shadowOf(manager(context))
             assertNull("Neither packet may fall back to the other SIM", other.lastSentTextMessageParams)
         } finally { database.close() }
     }
-    @Test fun initialHealthUsesOsSelectedSmsSimUntilAnOtpSubscriptionIsKnown() = runBlocking {
+    @Test fun manualProbeUsesOsSelectedSmsSimUntilAnOtpSubscriptionIsKnown() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
         shadowOf(context).denyPermissions(Manifest.permission.READ_PHONE_STATE)
         ShadowSmsManager.setDefaultSmsSubscriptionId(1)
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val repository = SmsForwardRepository(database, SmsForwarderClient(OkHttpClient.Builder().addInterceptor {
-            throw AssertionError("Initial Driver health cannot reach HTTP")
-        }.build()), context)
+        val repository = SmsForwardRepository(database, probeClient(), context)
         try {
             repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
                 setupCompleted = true, allowCleartextTransport = true, isEncryptionEnabled = false,
                 driverPhone = "09120000001", authHeaderValue = "a".repeat(64),
                 endpointUrl = "http://87.107.160.251/api/v1/otp/sms-forwarder/09120000001",
                 fallbackServerPhoneNumber = "09120000002", hubIrancellPhoneNumber = "09350000003"))
-            repository.performHeartbeatAndCommandPoll()
+            assertEquals(DriverSmsProbeResult.RECEIPT_UNCONFIRMED, repository.testDriverSmsRoute())
             @Suppress("DEPRECATION") val selected = shadowOf(manager(context))
-            assertNotNull("Initial health must use the default SMS manager", selected.lastSentTextMessageParams)
-            assertTrue(selected.lastSentTextMessageParams.text.contains("HEALTH_CHECK"))
+            assertNotNull("Probe must use the default SMS manager", selected.lastSentTextMessageParams)
+            assertEquals("TEST", SmsFallbackEnvelope.parse(selected.lastSentTextMessageParams.text)?.code)
         } finally { database.close() }
     }
 
-    @Test fun retryOfAnOlderOutboxCannotReplaceTheHealthSubscriptionLearnedFromNewerIntake() = runBlocking {
+    @Test fun retryOfAnOlderOutboxCannotReplaceTheProbeSubscriptionLearnedFromNewerIntake() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
         shadowOf(context).denyPermissions(Manifest.permission.READ_PHONE_STATE)
         ShadowSmsManager.setDefaultSmsSubscriptionId(1)
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val repository = SmsForwardRepository(database, SmsForwarderClient(OkHttpClient.Builder().addInterceptor {
-            throw AssertionError("Driver must use GSM")
-        }.build()), context)
+        val repository = SmsForwardRepository(database, probeClient(), context)
         try {
             repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
                 setupCompleted = true, allowCleartextTransport = true, isEncryptionEnabled = false,
@@ -127,7 +143,7 @@ class DriverSubscriptionRelayTest {
                 encryptedBody = "v2:${body.iv}:${body.ciphertext}", simSlot = "SIM 2 (Sub #17)"))
             assertTrue(repository.transmitPendingLog(id).isSuccess)
             assertNotNull(shadowOf(manager(context, 17)).lastSentTextMessageParams)
-            repository.performHeartbeatAndCommandPoll()
+            repository.testDriverSmsRoute()
             assertNotNull("Newer learned subscription must survive an older retry", shadowOf(manager(context, 18)).lastSentTextMessageParams)
         } finally { database.close() }
     }
@@ -184,9 +200,7 @@ class DriverSubscriptionRelayTest {
                 if (name == "barpro_driver_subscription") blockedPreferences else super.getSharedPreferences(name, mode)
         }
         val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val repository = SmsForwardRepository(database, SmsForwarderClient(OkHttpClient.Builder().addInterceptor {
-            throw AssertionError("Concurrent Driver retry cannot reach HTTP")
-        }.build()), wrapped)
+        val repository = SmsForwardRepository(database, probeClient(), wrapped)
         val executor = Executors.newFixedThreadPool(2)
         try {
             repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
@@ -218,8 +232,8 @@ class DriverSubscriptionRelayTest {
             assertEquals("Fresh intake must survive the old retry seed", 18,
                 com.example.utils.DriverSmsSubscription.known(context, "09120000001"))
             assertNotNull("Retry keeps its original subscription", shadowOf(manager(context, 17)).lastSentTextMessageParams)
-            repository.performHeartbeatAndCommandPoll()
-            assertNotNull("Health must use the fresh subscription", shadowOf(manager(context, 18)).lastSentTextMessageParams)
+            repository.testDriverSmsRoute()
+            assertNotNull("Probe must use the fresh subscription", shadowOf(manager(context, 18)).lastSentTextMessageParams)
         } finally {
             releaseRead.countDown()
             executor.shutdownNow()
@@ -228,4 +242,84 @@ class DriverSubscriptionRelayTest {
         }
     }
 
+    @Test fun manualProbeWaitsForTheMatchingReceiptWithoutResending() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val modem = shadowOf(manager(context, 17))
+        var firstSubmission: ShadowSmsManager.TextSmsParams? = null
+        var lookups = 0
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val repository = SmsForwardRepository(database, probeClient { timestamp ->
+            val submission = modem.lastSentTextMessageParams
+            assertEquals("One paid submission irrespective of receipt polling", firstSubmission ?: submission, submission)
+            firstSubmission = submission
+            val packet = requireNotNull(SmsFallbackEnvelope.parse(submission.text))
+            assertEquals("TEST", packet.code)
+            assertEquals(packet.timestamp, timestamp)
+            val returnedTimestamp = if (++lookups == 1) timestamp - 1 else timestamp
+            """{"success":true,"status":"probe_received","phone":"09120000001","probe_timestamp":$returnedTimestamp,"received_at":1800000000.25}"""
+        }, context)
+        try {
+            repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+                setupCompleted = true, driverPhone = "09120000001", authHeaderValue = "a".repeat(64),
+                fallbackServerPhoneNumber = "09120000002", hubIrancellPhoneNumber = "09350000003"))
+            com.example.utils.DriverSmsSubscription.remember(context, "09120000001", "SIM 2 (Sub #17)")
+
+            assertEquals(DriverSmsProbeResult.CONFIRMED, repository.testDriverSmsRoute())
+            assertEquals("A receipt for another message cannot confirm the probe", 2, lookups)
+            assertNull("The manual probe must not leave a retryable outbox item", database.forwardLogDao().getLatestLog())
+        } finally { database.close() }
+    }
+
+    @Test fun cancellingProbeDuringSimLookupPreventsModemHandoff() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val lookupStarted = CountDownLatch(1)
+        val resumeLookup = CountDownLatch(1)
+        val wrapped = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+                if (name == "barpro_driver_subscription") {
+                    lookupStarted.countDown()
+                    check(resumeLookup.await(5, TimeUnit.SECONDS))
+                }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val repository = SmsForwardRepository(database, probeClient(), wrapped)
+        try {
+            repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+                setupCompleted = true, driverPhone = "09120000001", authHeaderValue = "a".repeat(64)))
+            val probe = async(Dispatchers.Default) { repository.testDriverSmsRoute() }
+            try {
+                assertTrue("Probe must pass its initial checks and reach the SIM lookup", lookupStarted.await(5, TimeUnit.SECONDS))
+                probe.cancel()
+            } finally {
+                resumeLookup.countDown()
+                probe.join()
+            }
+            assertNull("STOP cancellation must be observed before entering the modem", shadowOf(manager(context)).lastSentTextMessageParams)
+        } finally { database.close() }
+    }
+
+    @Test fun aNewProbeCannotSendWhileTheCurrentStopIsBeingSaved() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val repository = SmsForwardRepository(database, probeClient(), context)
+        val identity = context.getSharedPreferences("barpro_device_identity", Context.MODE_PRIVATE)
+        try {
+            repository.saveConfig(ForwardConfig(isMasterEnabled = true, userConsentGiven = true,
+                setupCompleted = true, driverPhone = "09120000001", authHeaderValue = "a".repeat(64)))
+            identity.edit().putBoolean("driver_activation_stopped", true).commit()
+
+            val result = repository.testDriverSmsRoute()
+
+            assertNull("A STOP saved by the UI must already block a new probe", shadowOf(manager(context)).lastSentTextMessageParams)
+            assertEquals(DriverSmsProbeResult.NOT_SENT, result)
+        } finally {
+            identity.edit().remove("driver_activation_stopped").commit()
+            database.close()
+        }
+    }
 }

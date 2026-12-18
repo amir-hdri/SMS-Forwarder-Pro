@@ -75,16 +75,14 @@ class BarProContractTest {
         assertNotNull(BarProContract.configurationError(invalidPhonePath))
     }
 
-    @Test fun iranianDstShiftIsTolerated() = runBlocking {
+    @Test fun timestampWindowMatchesServerWithoutAssumingDstOffsets() {
         val now = System.currentTimeMillis()
-        val oneHourPast = now - 3_605_000L
-        assertTrue(BarProContract.isTimestampAcceptable(oneHourPast, now))
-
-        val oneHourFuture = now + 3_595_000L
-        assertTrue(BarProContract.isTimestampAcceptable(oneHourFuture, now))
-
-        val trulyExpired = now - 4_000_000L
-        assertFalse(BarProContract.isTimestampAcceptable(trulyExpired, now))
+        assertTrue(BarProContract.isTimestampAcceptable(now - 299_999L, now))
+        assertFalse(BarProContract.isTimestampAcceptable(now - 300_000L, now))
+        assertTrue(BarProContract.isTimestampAcceptable(now + 30_000L, now))
+        assertFalse(BarProContract.isTimestampAcceptable(now + 30_001L, now))
+        assertFalse(BarProContract.isTimestampAcceptable(now - 3_605_000L, now))
+        assertFalse(BarProContract.isTimestampAcceptable(now + 3_595_000L, now))
     }
 
     @Test fun ambiguousOtpErrorMessage() = runBlocking {
@@ -141,8 +139,9 @@ class BarProContractTest {
     }
 
     @Test fun parsingDoesNotTruncatePhonesOrPreferTrackingNumbers() {
-        for (text in listOf("کد تایید: 123456789", "کد ورود: 09123456789", "کد رهگیری بارنامه: 123456", "کد تایید: 12345"))
+        for (text in listOf("کد تایید: 123456789", "کد ورود: 09123456789", "کد رهگیری بارنامه: 123456", "شماره بارنامه 12345 ثبت شد"))
             assertNull(text, SmsParser.extractOtp(text, sender = "7777000982"))
+        assertEquals("12345", SmsParser.extractOtp("کد تایید: 12345", sender = "7777000982"))
         assertEquals("876543", SmsParser.extractOtp("کد رهگیری 123456 و کد تایید بارنامه: 876543", sender = "7777000982"))
         assertFalse(SmsParser.isUtcmsSms("300012345", "کد تایید اپلیکیشن خرید: 123456"))
     }
@@ -180,6 +179,49 @@ class BarProContractTest {
             assertEquals("09120000001", payload.getString("driver_phone"))
             assertFalse(payload.has("text"))
         }
+    }
+
+    @Test fun centralSmsAndOtpReceiptsUsePlainHttp() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val central = config.copy(endpointUrl = "https://87.107.160.251/api/v1/otp/sms-forwarder")
+        client("""{"success":true,"status":"probe_pending"}""", requests = requests)
+            .checkSmsProbeReceipt(central, System.currentTimeMillis())
+        val otp = client("""{"success":true,"status":"otp_pending"}""", requests = requests)
+        assertTrue(otp.checkOtpReceipt(central, "54321", System.currentTimeMillis(), otp.httpClient).isRetryable)
+
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { it.url.toString() == "http://87.107.160.251/api/v1/otp/sms-forwarder" })
+    }
+
+    @Test fun centralOtpHealthAndGatewayDoNotUpgradeToHttps() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val central = config.copy(endpointUrl = "https://87.107.160.251/api/v1/otp/sms-forwarder")
+        val now = System.currentTimeMillis()
+        val response = """{"success":true,"status":"success","otp_detected":true}"""
+        assertTrue(client(response, requests = requests)
+            .forwardMessage("20007777", "کد ورود: 54321", now, central).isSuccess)
+        assertTrue(client("""{"success":true,"status":"ready"}""", requests = requests).checkHealth(central).isSuccess)
+        val envelope = SmsFallbackEnvelope.encode("09120000001", now, "54321", config.authHeaderValue)
+        assertTrue(client(response, requests = requests).relayGatewaySms("09120000001", envelope, central).isSuccess)
+
+        assertEquals(listOf("http://87.107.160.251/api/v1/otp/sms-forwarder",
+            "http://87.107.160.251/api/v1/otp/sms-forwarder", "http://87.107.160.251/api/v1/otp/sms-gateway"),
+            requests.map { it.url.toString() })
+        assertTrue(BarProContract.isCleartext(central))
+    }
+
+    @Test fun onlyBareCentralDriverPathsAreAutomaticallyScoped() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val response = """{"success":true,"status":"success","otp_detected":true}"""
+        val sender = client(response, requests = requests)
+        val foreign = config.copy(authHeaderValue = "a".repeat(64))
+        val central = foreign.copy(endpointUrl = "http://87.107.160.251/api/v1/otp/sms-forwarder")
+        for (saved in listOf(foreign, central)) {
+            assertTrue(sender.forwardMessage("20007777", "کد ورود: 54321", System.currentTimeMillis(), saved).isSuccess)
+        }
+        assertEquals(foreign.endpointUrl, requests[0].url.toString())
+        val path = if (BuildConfig.APP_ROLE == "DRIVER") "${central.endpointUrl}/09120000001" else central.endpointUrl
+        assertEquals(path, requests[1].url.toString())
     }
 
     @Test fun testRelayGatewaySmsDispatchesToSmsGatewayEndpoint() = runBlocking {

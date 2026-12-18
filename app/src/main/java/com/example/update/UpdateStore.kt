@@ -94,11 +94,32 @@ class UpdateStore private constructor(private val prefs: SharedPreferences) {
             .putBoolean(KEY_LEGACY_UNKNOWN, stillUnknown).putBoolean(KEY_BLOCKED, blocked))
     }
 
-    @Synchronized fun reconcileInstalledVersion(installed: Int) {
-        if (installed <= 0 || prefs.getBoolean(KEY_LEGACY_UNKNOWN,
-                blockedByMandatoryUpdate && !prefs.contains(KEY_REQUIRED))) return
+    @Synchronized fun reconcileInstalledVersion(installed: Int, context: Context? = null) {
+        if (installed <= 0) return
+        if (needsLegacyPolicy && context != null) recoverLegacyPolicy(context, installed)
+        if (needsLegacyPolicy) return
         commitPolicy(prefs.edit().putBoolean(KEY_BLOCKED, installed < prefs.getInt(KEY_REQUIRED, 0)))
     }
+
+    /** An old Boolean-only lock needs both signed policies, even when no channel is hosted. */
+    private fun recoverLegacyPolicy(context: Context, installed: Int) {
+        val audience = context.packageName
+        val now = System.currentTimeMillis() / 1000L
+        val key = com.example.BuildConfig.CONFIG_PUBLIC_KEY
+        val config = sequenceOf(lastGoodConfigDocument, offlinePolicy(context, "config"))
+            .filterNotNull().mapNotNull { document ->
+                runCatching { RemoteConfig.parse(SignedPayload.verify(document, key), audience, 0L, now) }.getOrNull()
+            }.firstOrNull { it.version >= configVersion && it.minimumVersionSpecified } ?: return
+        val release = sequenceOf(lastVerifiedManifestDocument, offlinePolicy(context, "update"))
+            .filterNotNull().mapNotNull { document ->
+                runCatching { UpdateManifest.parse(SignedPayload.verify(document, key), audience, 0L, now) }.getOrNull()
+            }.firstOrNull { it.version >= manifestVersion } ?: return
+        recordConfigRequirement(config.minSupportedVersionCode, installed, config.version)
+        recordReleaseRequirement(if (release.mandatory) release.versionCode else 0, installed, release.version)
+    }
+
+    private fun offlinePolicy(context: Context, kind: String): String? =
+        runCatching { context.assets.open("barpro-offline-$kind.signed").bufferedReader().use { it.readText() } }.getOrNull()
 
     private fun commitPolicy(editor: SharedPreferences.Editor) {
         try {

@@ -15,6 +15,7 @@ import com.example.enrollment.EnrollmentStatus
 import com.example.network.BarProContract
 import com.example.network.HubRequestAuth
 import com.example.network.ManagedTransport
+import com.example.network.ServerClock
 import com.sun.net.httpserver.HttpServer
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -103,11 +104,12 @@ class ManagedTlsMigrationTest {
             val original = ForwardConfig(driverPhone = "09120000001", authHeaderValue = "a".repeat(64),
                 forwarderSecret = "a".repeat(64), deviceIdentifier = "retained-device", setupCompleted = true,
                 isMasterEnabled = false, userConsentGiven = false, allowCleartextTransport = false,
-                configManifestUrl = "https://existing.example.test/config", updateManifestUrl = "https://existing.example.test/update",
+                configManifestUrl = "https://87.107.160.251/config", updateManifestUrl = "https://87.107.160.251/update",
                 endpointUrl = "https://87.107.160.251/api/v1/otp/sms-forwarder/09120000001")
             repo.saveConfig(original)
             val migrated = repo.getConfig()
-            assertEquals(original.copy(endpointUrl = "http://87.107.160.251/api/v1/otp/sms-forwarder/09120000001"), migrated)
+            assertEquals(original.copy(endpointUrl = "http://87.107.160.251/api/v1/otp/sms-forwarder/09120000001",
+                configManifestUrl = "http://87.107.160.251/config", updateManifestUrl = "http://87.107.160.251/update"), migrated)
         } finally { db.close() }
     }
 
@@ -190,19 +192,19 @@ class ManagedTlsMigrationTest {
             val token = "HUB1_" + "b".repeat(16) + "_" + "c".repeat(64)
             val client = HubRequestAuth.client(owned.client, token, "https://87.107.160.251/".toHttpUrl(), key)
             val path = "/api/v1/otp/bootstrap/prove"
+            val destinations = listOf(path, path, "/api/v1/otp/sms-forwarder", "/api/v1/otp/sms-gateway")
             val payload = "{\"origin\":\"09120000001\",\"nonce\":\"${"A".repeat(43)}\"}"
-            repeat(2) {
-                val request = Request.Builder().url("http://87.107.160.251$path")
+            for (destination in destinations) {
+                val request = Request.Builder().url("http://87.107.160.251$destination")
                     .post(payload.toRequestBody("application/json".toMediaType())).build()
                 try { client.newCall(request).execute().use { response -> assertEquals(200, response.code) } }
                 catch (error: java.io.IOException) { fail("The selected HTTP origin must retain RSA proof: ${error.message}") }
             }
-            assertEquals(2, owned.requests.size)
+            assertEquals(destinations, owned.requests.map { it.path })
             val nonces = owned.requests.map { it.headers["x-otp-hub-nonce"] }
-            assertEquals(2, nonces.filterNotNull().toSet().size)
+            assertEquals(destinations.size, nonces.filterNotNull().toSet().size)
             for (received in owned.requests) {
                 assertEquals("POST", received.method)
-                assertEquals(path, received.path)
                 assertEquals("87.107.160.251", received.headers["host"])
                 assertEquals(payload, received.body.toString(Charsets.UTF_8))
                 assertEquals(token, received.headers["x-otp-webhook-token"])
@@ -210,7 +212,7 @@ class ManagedTlsMigrationTest {
                 val stamp = requireNotNull(received.headers["x-otp-hub-timestamp"])
                 assertTrue(kotlin.math.abs(stamp.toLong() - System.currentTimeMillis() / 1000L) <= 5)
                 val hash = MessageDigest.getInstance("SHA-256").digest(received.body).joinToString("") { "%02x".format(it) }
-                val proof = "barpro-hub-request-v1\n${key.hubDeviceId()}\nPOST\n$path\n$stamp\n${received.headers["x-otp-hub-nonce"]}\n$hash"
+                val proof = "barpro-hub-request-v1\n${key.hubDeviceId()}\nPOST\n${received.path}\n$stamp\n${received.headers["x-otp-hub-nonce"]}\n$hash"
                 assertTrue(Signature.getInstance("SHA256withRSA").run {
                     initVerify(pair.public); update(proof.toByteArray(Charsets.UTF_8))
                     verify(Base64.decode(received.headers["x-otp-hub-signature"], Base64.NO_WRAP))
@@ -222,7 +224,33 @@ class ManagedTlsMigrationTest {
                     client.newCall(Request.Builder().url(url).post(payload.toRequestBody("application/json".toMediaType())).build()).execute().close()
                 }
             }
-            assertEquals("Rejected origins and paths must never receive a signed request", 2, owned.requests.size)
+            assertEquals("Rejected origins and paths must never receive a signed request", destinations.size, owned.requests.size)
+        }
+    }
+
+    @Test fun hubSignatureTimestampUsesServerClockCalibration() {
+        OwnedHttpProxy().use { owned ->
+            ServerClock.observeHttpDate(null, System.currentTimeMillis() + 120_000L, "87.107.160.251")
+            try {
+                val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                val key = DeviceBootstrapKey { pair }
+                val token = "HUB1_" + "b".repeat(16) + "_" + "c".repeat(64)
+                val client = HubRequestAuth.client(owned.client, token, "https://87.107.160.251/".toHttpUrl(), key)
+                val payload = "{\"origin\":\"09120000001\",\"nonce\":\"${"A".repeat(43)}\"}"
+                val before = System.currentTimeMillis()
+                val request = Request.Builder().url("http://87.107.160.251/api/v1/otp/bootstrap/prove")
+                    .post(payload.toRequestBody("application/json".toMediaType())).build()
+                client.newCall(request).execute().use { response -> assertEquals(200, response.code) }
+                val stamp = owned.requests.single().headers["x-otp-hub-timestamp"]?.toLongOrNull()
+                assertNotNull("Hub timestamp header must be present", stamp)
+                val expected = (before + 120_000L) / 1000L
+                assertTrue(
+                    "Hub signature must use the calibrated server clock: stamp=$stamp expected≈$expected",
+                    kotlin.math.abs(stamp!! - expected) <= 5
+                )
+            } finally {
+                ServerClock.resetForTest()
+            }
         }
     }
 
@@ -237,6 +265,18 @@ class ManagedTlsMigrationTest {
             val sent = owned.requests.single()
             assertEquals("/api/v1/otp/bootstrap/challenge", sent.path)
             assertEquals("09120000001", JSONObject(sent.body.toString(Charsets.UTF_8)).getString("driver_phone"))
+        }
+    }
+
+    @Test fun centralSignedChannelsDoNotFollowRedirects() = runBlocking {
+        OwnedHttpProxy(redirectFromManifest = "http://elsewhere.example.test/unexpected").use { owned ->
+            val manifest = "http://87.107.160.251/manifest.signed"
+            val context = ApplicationProvider.getApplicationContext<Application>()
+            assertTrue(com.example.update.RemoteConfigClient("fixture", owned.client)
+                .fetch(manifest, context.packageName, 0) is com.example.update.ConfigFetch.Failed)
+            assertTrue(com.example.update.AppUpdateManager(context, "fixture", httpClient = owned.client)
+                .check(manifest) is com.example.update.UpdateCheck.Failed)
+            assertEquals(listOf("/manifest.signed", "/manifest.signed"), owned.requests.map { it.path })
         }
     }
 
@@ -261,7 +301,7 @@ class ManagedTlsMigrationTest {
     private data class ReceivedHttp(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray)
 
     /** Requests retain the production URL while this explicit proxy confines TCP to owned loopback. */
-    private class OwnedHttpProxy : AutoCloseable {
+    private class OwnedHttpProxy(redirectFromManifest: String? = null) : AutoCloseable {
         val requests = CopyOnWriteArrayList<ReceivedHttp>()
         private val executor = Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -270,9 +310,15 @@ class ManagedTlsMigrationTest {
                 val bytes = exchange.requestBody.readBytes()
                 requests.add(ReceivedHttp(exchange.requestMethod, exchange.requestURI.path,
                     exchange.requestHeaders.entries.associate { it.key.lowercase() to it.value.single() }, bytes))
-                val body = "{\"success\":true,\"status\":\"ready\"}".toByteArray()
-                exchange.sendResponseHeaders(200, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
+                if (redirectFromManifest != null && exchange.requestURI.path == "/manifest.signed") {
+                    exchange.responseHeaders.set("Location", redirectFromManifest)
+                    exchange.sendResponseHeaders(302, -1)
+                    exchange.close()
+                } else {
+                    val body = "{\"success\":true,\"status\":\"ready\"}".toByteArray()
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                }
             }
             start()
         }

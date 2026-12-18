@@ -14,8 +14,7 @@ object BarProContract {
     const val DRIVER_PHONE_HEADER = "X-Driver-Phone"
     const val DEVICE_ID_HEADER = "X-Device-Id"
     const val OTP_TTL_MS = 300_000L
-    const val IRAN_DST_OFFSET_MS = 3_600_000L
-    const val MAX_CLOCK_SKEW_MS = 180_000L
+    const val MAX_CLOCK_SKEW_MS = 30_000L
 
     fun token(config: ForwardConfig): String {
         val t = when {
@@ -52,28 +51,15 @@ object BarProContract {
         return false
     }
 
-    /**
-     * Checks if the given timestamp is acceptable for OTP processing.
-     * Includes ±1 hour (3600s) compensation for unpatched Android devices affected by the Iranian DST shift.
-     */
-    fun isTimestampAcceptable(timestamp: Long, now: Long = System.currentTimeMillis()): Boolean {
-        val age = now - timestamp
-        if (age in -MAX_CLOCK_SKEW_MS until OTP_TTL_MS) return true
-
-        val adjustedForFuture = age + IRAN_DST_OFFSET_MS
-        if (adjustedForFuture in -MAX_CLOCK_SKEW_MS until OTP_TTL_MS) return true
-
-        val adjustedForPast = age - IRAN_DST_OFFSET_MS
-        if (adjustedForPast in -MAX_CLOCK_SKEW_MS until OTP_TTL_MS) return true
-
-        return false
-    }
+    /** Match the intake window using the source timestamp, without an inferred offset. */
+    fun isTimestampAcceptable(timestamp: Long, now: Long = System.currentTimeMillis()): Boolean =
+        timestamp > 0 && timestamp > now - OTP_TTL_MS && timestamp <= now + MAX_CLOCK_SKEW_MS
 
     fun configurationError(config: ForwardConfig, requireRecipient: Boolean = true): String? {
         val url = config.endpointUrl.trim().toHttpUrlOrNull()?.let { ManagedTransport.canonical(it) }
             ?: return "آدرس کامل وب‌هوک بارپرو را وارد کنید."
         // The owner selected Central HTTP; other cleartext endpoints retain their explicit opt-in.
-        if (!url.isHttps && url.host == ManagedTransport.CENTRAL_HOST && !ManagedTransport.isSelectedHttp(url))
+        if (url.host == ManagedTransport.CENTRAL_HOST && !ManagedTransport.isSelectedHttp(url))
             return "اتصال HTTP بارپرو باید از پورت پیش‌فرض سرور استفاده کند."
         if (!url.isHttps && !ManagedTransport.isSelectedHttp(url) && !config.allowCleartextTransport)
             return "آدرس وارد‌شده HTTP است؛ ابتدا در تنظیمات گزینه «تأیید اتصال ناامن HTTP» را فعال کنید."
@@ -91,7 +77,7 @@ object BarProContract {
 
     /** True when this endpoint sends the webhook token and OTP in the clear. Drives the UI warning. */
     fun isCleartext(config: ForwardConfig): Boolean =
-        config.endpointUrl.trim().toHttpUrlOrNull()?.isHttps == false
+        config.endpointUrl.trim().toHttpUrlOrNull()?.let { !ManagedTransport.canonical(it).isHttps } == true
 
     fun retryable(httpCode: Int?): Boolean =
         httpCode == null || httpCode == 408 || httpCode == 429 || httpCode in 500..599

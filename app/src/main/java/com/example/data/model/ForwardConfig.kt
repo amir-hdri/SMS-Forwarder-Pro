@@ -20,7 +20,7 @@ data class ForwardConfig(
     @PrimaryKey
     val id: Int = 1, // Single row configuration
     val isMasterEnabled: Boolean = false,
-    val endpointUrl: String = "https://87.107.160.251/api/v1/otp/sms-forwarder",
+    val endpointUrl: String = "http://87.107.160.251/api/v1/otp/sms-forwarder",
     val authType: AuthType = AuthType.CUSTOM_HEADER,
     val authHeaderKey: String = "X-OTP-Webhook-Token",
     val authHeaderValue: String = "",

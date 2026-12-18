@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 @Database(
     entities = [FilterRule::class, ForwardLog::class, ForwardConfig::class],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -69,6 +69,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_forward_logs_messageFingerprint_recipientPhone_receivedTimestamp ON forward_logs (messageFingerprint, recipientPhone, receivedTimestamp)")
+                db.execSQL("UPDATE forward_logs SET status = 'SMS_DELIVERED' WHERE status = 'SUCCESS' AND httpStatusCode IS NULL AND lastRetryTimestamp IS NOT NULL AND responseSummary LIKE '%ثبت سرور را در پنل بررسی کنید.%'")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -80,7 +87,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "sms_forwarder_database"
                 )
                     .addCallback(DatabaseCallback(context))
-                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

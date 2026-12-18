@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.os.Build
 import android.telephony.SmsManager
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 
 object SmsRelayHelper {
     private const val TAG = "SmsRelayHelper"
@@ -26,7 +27,8 @@ object SmsRelayHelper {
         webhookSecret: String,
         subscriptionId: Int = -1,
         sentIntent: PendingIntent? = null,
-        deliveryIntent: PendingIntent? = null
+        deliveryIntent: PendingIntent? = null,
+        beforeHandoff: (() -> Unit)? = null
     ): Boolean {
         if (destinationPhone.isBlank() || code.isBlank()) {
             Log.w(TAG, "Cannot send fallback SMS: destination or code is missing")
@@ -83,6 +85,7 @@ object SmsRelayHelper {
             // e.g., "BARPRO#DRV-102938#09333702137#OTP#43210"
             val messageText = SmsFallbackEnvelope.encode(driverPhone, receivedTimestamp, code, webhookSecret)
             
+            beforeHandoff?.invoke()
             smsManager.sendTextMessage(
                 destinationPhone.trim(),
                 null,
@@ -92,6 +95,8 @@ object SmsRelayHelper {
             )
             Log.i(TAG, "Fallback SMS handed to the modem; delivery remains unconfirmed")
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(TAG, "Failed to dispatch emergency fallback SMS: ${e.message}", e)
             false

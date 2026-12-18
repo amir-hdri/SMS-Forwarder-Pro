@@ -1,14 +1,11 @@
 package com.example.network
 
 import android.content.Context
-import android.os.SystemClock
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
- * Calibrates device clock skew against the BarPro server's HTTP Date header so phones affected by
- * Iranian DST timezone shifts (+1h / -1h) deliver fresh OTPs with true UTC timestamps instead of
- * triggering HTTP 410/422 rejections.
+ * Calibrates the comparison clock against the server's Date header. SMS timestamps are independent
+ * of this estimate and are never replaced when a phone clock changes or a request fails.
  */
 object ServerClock {
     private const val PREFS_NAME = "barpro_server_clock"
@@ -23,8 +20,6 @@ object ServerClock {
 
     @Volatile
     private var initializedFromPrefs: Boolean = false
-
-    private val capturedElapsedByLogId = ConcurrentHashMap<Long, Long>()
 
     fun observeHttpDate(
         context: Context?,
@@ -68,66 +63,9 @@ object ServerClock {
     fun calibratedNow(context: Context? = null, systemNowMs: Long = System.currentTimeMillis()): Long =
         systemNowMs + currentSkewMs(context)
 
-    /**
-     * At broadcast arrival, compare the carrier/device SMS timestamp against the server-calibrated
-     * clock. If an unpatched DST/SMSC offset puts the SMS timestamp >30s in the future or >=240s
-     * behind calibrated arrival UTC, anchor to the calibrated real arrival instant so live OTPs
-     * are not dropped as expired or future-dated.
-     */
-    fun resolveSmsArrivalTimestamp(
-        context: Context?,
-        smsTimestampMs: Long,
-        systemArrivalMs: Long = System.currentTimeMillis()
-    ): Long {
-        val calibratedArrival = calibratedNow(context, systemArrivalMs)
-        if (smsTimestampMs <= 0L) return calibratedArrival
-        val ageRelativeToServer = calibratedArrival - smsTimestampMs
-        return if (ageRelativeToServer < -MIN_SIGNIFICANT_SKEW_MS || ageRelativeToServer >= 240_000L) {
-            calibratedArrival
-        } else {
-            smsTimestampMs
-        }
-    }
-
-    fun markLogCaptured(logId: Long, elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()) {
-        if (logId > 0L) {
-            if (capturedElapsedByLogId.size > 128) capturedElapsedByLogId.clear()
-            capturedElapsedByLogId[logId] = elapsedRealtimeMs
-        }
-    }
-
-    /**
-     * Computes a server-aligned retry timestamp after HTTP 410/422 using elapsed monotonic time
-     * since capture. Returns null if the message is genuinely older than the OTP TTL.
-     */
-    fun correctTimestampAfterClockRejection(
-        logId: Long,
-        originalTimestampMs: Long,
-        serverDateMs: Long?,
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-        systemNowMs: Long = System.currentTimeMillis()
-    ): Long? {
-        if (serverDateMs == null || serverDateMs <= 0L) return null
-        val skew = serverDateMs - systemNowMs
-        if (abs(skew) < MIN_SIGNIFICANT_SKEW_MS || abs(skew) > MAX_ACCEPTED_SKEW_MS) return null
-        val capturedElapsed = capturedElapsedByLogId[logId]
-        val corrected = if (capturedElapsed != null && nowElapsedMs >= capturedElapsed) {
-            val realAgeMs = nowElapsedMs - capturedElapsed
-            if (realAgeMs >= BarProContract.OTP_TTL_MS - 15_000L) return null
-            serverDateMs - realAgeMs
-        } else {
-            val shifted = originalTimestampMs + skew
-            val serverAge = serverDateMs - shifted
-            if (serverAge < -MIN_SIGNIFICANT_SKEW_MS || serverAge >= BarProContract.OTP_TTL_MS - 15_000L) return null
-            minOf(shifted, serverDateMs)
-        }
-        return corrected
-    }
-
     fun resetForTest(context: Context? = null) {
         memorySkewMs = 0L
         initializedFromPrefs = false
-        capturedElapsedByLogId.clear()
         if (context != null) {
             runCatching {
                 context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

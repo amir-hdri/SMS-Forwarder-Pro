@@ -19,21 +19,20 @@ import org.robolectric.annotation.Config
 class ManagedDefaultsTest {
     @get:Rule val secureStorage = SecureStorageTestRule()
 
-    @Test fun missingPublicChannelsAreSeededWithoutReplacingExistingPrivateIdentity() = runBlocking {
+    @Test fun centralUpgradeRetiresOldPublicChannelsWithoutReplacingPrivateIdentity() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
             val repository = SmsForwardRepository(db, appContext = context)
-            val previous = ForwardConfig(endpointUrl = "https://fleet.example.test/api/v1/otp/sms-forwarder/09120000001",
+            val previous = ForwardConfig(endpointUrl = "https://87.107.160.251/api/v1/otp/sms-forwarder/09120000001",
                 driverPhone = "09120000001", authHeaderValue = "a".repeat(64), forwarderSecret = "a".repeat(64),
                 isMasterEnabled = false, userConsentGiven = false, setupCompleted = true,
-                fallbackServerPhoneNumber = "09120000002", hubIrancellPhoneNumber = "09350000003")
+                fallbackServerPhoneNumber = "09120000002", hubIrancellPhoneNumber = "09350000003",
+                configManifestUrl = "https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/latest/download/barpro-driver.config.signed",
+                updateManifestUrl = "https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/latest/download/barpro-driver.update.signed")
             repository.saveConfig(previous)
-            val restored = repository.getConfig()
-            val role = if (BuildConfig.APP_ROLE == "DRIVER") "driver" else "hub"
-            assertEquals("https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/latest/download/barpro-$role.config.signed", restored.configManifestUrl)
-            assertEquals("https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/latest/download/barpro-$role.update.signed", restored.updateManifestUrl)
-            assertEquals(previous, restored.copy(configManifestUrl = "", updateManifestUrl = ""))
+            assertEquals(previous.copy(endpointUrl = "http://87.107.160.251/api/v1/otp/sms-forwarder/09120000001",
+                configManifestUrl = "", updateManifestUrl = ""), repository.getConfig())
         } finally { db.close() }
     }
 
@@ -44,6 +43,9 @@ class ManagedDefaultsTest {
             val fresh = SmsForwardRepository(db, appContext = context).getConfig()
             assertEquals("", fresh.authHeaderValue)
             assertEquals("", fresh.forwarderSecret)
+            assertEquals("http://87.107.160.251/api/v1/otp/sms-forwarder", fresh.endpointUrl)
+            assertEquals("", fresh.configManifestUrl)
+            assertEquals("", fresh.updateManifestUrl)
             assertFalse(fresh.isMasterEnabled)
             assertFalse(fresh.userConsentGiven)
         } finally { db.close() }

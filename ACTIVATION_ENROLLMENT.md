@@ -1,5 +1,7 @@
 # Driver activation from BarPro
 
+**2.5 (code 19):** Driver SIM proof, Hub enrollment and subsequent relay use `http://87.107.160.251:80`. First installs still require the app's one-time Android permissions and the existing authorized activation flow. See [the 2.5 installation contract](INSTALL_2_5.fa.md). The HTTPS and credential descriptions in the dated sections below are historical.
+
 ## Automatic SIM activation — 2026-11-01, version2.1.2/code5
 
 The default Driver screen now accepts the registered phone directly. Install the updated Driver and Hub APKs, keep the configured Hub online, grant receive/send SMS permissions, and choose the entered SIM as Android’s default SMS subscription. Initial activation requires Driver internet and one SMS to the Hub. No activation link or global credential is required from the Driver. Existing protected rediscovery remains supported; missing credentials or HTTP401/403 choose this flow. Only HTTP405 may negotiate legacy GET. Arbitrary HTTP error bodies are not shown.

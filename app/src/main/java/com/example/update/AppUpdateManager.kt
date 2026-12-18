@@ -8,12 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
+import com.example.network.ManagedTransport
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -55,9 +57,9 @@ class AppUpdateManager(
         if (publicKeyBase64.isBlank()) {
             return@withContext UpdateCheck.Failed("کلید عمومی امضای آپدیت در این نسخه تنظیم نشده است.")
         }
+        val request = Request.Builder().url(ManagedTransport.endpoint(manifestUrl)).header("User-Agent", USER_AGENT).build()
         val document = try {
-            val request = Request.Builder().url(manifestUrl).header("User-Agent", USER_AGENT).build()
-            httpClient.newCall(request).execute().use { response ->
+            ManagedTransport.assetClient(httpClient, request.url).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext UpdateCheck.Failed("دریافت اطلاعات نسخه ناموفق بود (HTTP ${response.code}).")
                 }
@@ -90,6 +92,10 @@ class AppUpdateManager(
         } catch (error: UpdateManifest.Companion.RejectedException) {
             return@withContext UpdateCheck.Failed("فایل امضاشدهٔ نسخه برای این برنامه معتبر نیست؛ آپدیت رد شد.")
         }
+        if (ManagedTransport.isSelectedHttp(request.url) &&
+            !ManagedTransport.isSelectedHttp(ManagedTransport.canonical(manifest.apkUrl.toHttpUrl()))) {
+            return@withContext UpdateCheck.Failed("آدرس بستهٔ نصب با مبدأ HTTP سنترال یکسان نیست.")
+        }
 
         store.recordReleaseRequirement(if (manifest.mandatory) manifest.versionCode else 0, installedVersionCode(), manifest.version)
         store.recordManifest(document, manifest.version)
@@ -105,8 +111,9 @@ class AppUpdateManager(
         val target = File(directory, "update-${manifest.versionCode}.apk")
 
         try {
-            val request = Request.Builder().url(manifest.apkUrl).header("User-Agent", USER_AGENT).build()
-            httpClient.newCall(request).execute().use { response ->
+            val request = Request.Builder().url(ManagedTransport.endpoint(manifest.apkUrl))
+                .header("User-Agent", USER_AGENT).build()
+            ManagedTransport.assetClient(httpClient, request.url).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext StageResult.Failed("دانلود بسته نصب ناموفق بود (HTTP ${response.code}).")
                 }

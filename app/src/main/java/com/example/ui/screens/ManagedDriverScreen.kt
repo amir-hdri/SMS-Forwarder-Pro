@@ -178,6 +178,8 @@ fun ManagedDriverScreen(
     val effectiveOnRefreshHealth: () -> Unit = onRefreshHealth ?: { resolvedVm?.refreshDriverHealthAndStage() }
 
     val isEnrolled = config.driverPhone.isNotBlank() && config.setupCompleted
+    val isForwardingEnabled = config.isMasterEnabled && config.userConsentGiven
+    val hasSmsPermissions = isReceiveSmsGranted && isSendSmsGranted
 
     var driverFullNameInput by remember {
         mutableStateOf(runCatching {
@@ -294,7 +296,7 @@ fun ManagedDriverScreen(
 
                         Text(
                             text = if (areCriticalPermissionsGranted)
-                                "تمام دسترسی‌های دریافت و ارسال پیامک جهت دریافت کدهای ورود و ارسال پیامک سلامت فعال می‌باشند."
+                                "مجوزهای لازم برای دریافت و ارسال کدهای بارنامه فعال‌اند."
                             else
                                 "جهت خواندن خودکار کدهای دریافتی و ارسال به سامانه بارپرو، مجوزهای دریافت و ارسال پیامک مورد نیاز است.",
                             style = MaterialTheme.typography.bodySmall,
@@ -834,7 +836,7 @@ fun ManagedDriverScreen(
 
                             // Active / Health Stage Badge
                             val (badgeLabel, badgeFg, badgeBg) = stageBadgeVisuals(
-                                stage = if (!config.isMasterEnabled || !config.userConsentGiven) {
+                                stage = if (!isForwardingEnabled) {
                                     DriverActivationStage.EXPLICIT_STOP
                                 } else if (effectiveActivationState.stage == DriverActivationStage.UNOBSERVED) {
                                     DriverActivationStage.GRANT_WITHOUT_HEALTH
@@ -873,7 +875,7 @@ fun ManagedDriverScreen(
 
                         ActivationStageCard(
                             state = effectiveActivationState.let { current ->
-                                if (!config.isMasterEnabled || !config.userConsentGiven) {
+                                if (!isForwardingEnabled) {
                                     current.copy(
                                         stage = DriverActivationStage.EXPLICIT_STOP,
                                         stageTitle = "ارسال خودکار متوقف شده است",
@@ -889,7 +891,7 @@ fun ManagedDriverScreen(
                                     current
                                 }
                             },
-                            onRefreshHealth = if (config.isMasterEnabled && config.userConsentGiven) effectiveOnRefreshHealth else null
+                            onRefreshHealth = if (isForwardingEnabled) effectiveOnRefreshHealth else null
                         )
                     }
                 }
@@ -912,24 +914,27 @@ fun ManagedDriverScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (config.isMasterEnabled && config.userConsentGiven) "ارسال خودکار پیامک فعال است"
-                                    else "ارسال پیامک موقتاً خاموش است",
+                                    text = when {
+                                        !isForwardingEnabled -> "ارسال خودکار کدها خاموش است"
+                                        !hasSmsPermissions -> "ارسال کدها در انتظار مجوز پیامک است"
+                                        else -> "ارسال خودکار کدهای بارنامه فعال است"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (config.isMasterEnabled && config.userConsentGiven) BarProEmerald else BarProAmber
+                                    color = if (isForwardingEnabled && hasSmsPermissions) BarProEmerald else BarProAmber
                                 )
                                 Text(
-                                    text = "ارسال فوری کدهای ورود و بارنامه به وب‌هوک بارپرو",
+                                    text = "این کلید وضعیت ارسال کدها روی گوشی را نشان می‌دهد. پایش سلامت سرور اینترنتی است.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BarProTextSecondary
                                 )
                             }
                             Switch(
-                                checked = config.isMasterEnabled && config.userConsentGiven,
+                                checked = isForwardingEnabled,
                                 onCheckedChange = onToggleMaster,
                                 enabled = isEnrolled,
                                 modifier = Modifier.testTag("driver_forwarding_switch"),
@@ -962,7 +967,26 @@ fun ManagedDriverScreen(
                 }
 
                 // 3. Operational Action Buttons
+                val probeState = resolvedVm?.driverSmsProbeState?.collectAsState()?.value
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { resolvedVm?.testDriverSmsRoute() },
+                        enabled = isForwardingEnabled && hasSmsPermissions && probeState?.isRunning != true &&
+                            !com.example.enrollment.DriverActivationRuntime.isActivationStopped(context),
+                        modifier = Modifier.fillMaxWidth().testTag("btn_test_driver_sms_route"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BarProCyan, contentColor = PaletteDarkest)
+                    ) {
+                        Text(if (probeState?.isRunning == true) "در انتظار رسید بارپرو…" else "آزمون واقعی مسیر پیامک")
+                    }
+                    Text(
+                        text = "هر بار آزمون یک پیامک به هاب می‌فرستد و ممکن است هزینهٔ سیم‌کارت داشته باشد. تأیید رسید به اینترنت نیاز دارد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BarProTextSecondary
+                    )
+                    probeState?.message?.let { message ->
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = BarProTextPrimary)
+                    }
                     Button(
                         onClick = onOpenPermissions,
                         modifier = Modifier.fillMaxWidth(),
@@ -1185,7 +1209,7 @@ private fun PermissionStatusPill(
     }
 }
 
-internal fun normalizeActivationLink(raw: String, serverBase: String = "https://87.107.160.251/"): String {
+internal fun normalizeActivationLink(raw: String, serverBase: String = "http://87.107.160.251/"): String {
     val trimmed = raw.trim()
     if (trimmed.startsWith("barpro-forwarder://enroll#")) return trimmed
     if (trimmed.contains("ticket=")) {

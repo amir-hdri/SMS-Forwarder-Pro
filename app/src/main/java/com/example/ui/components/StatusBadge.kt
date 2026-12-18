@@ -55,7 +55,8 @@ fun StatusBadge(
             "در انتظار"
         )
         ForwardStatus.SMS_DISPATCHED -> Quadruple(PaletteMidnight, PaletteGold, PaletteGold, "منتظر نتیجه ارسال")
-        ForwardStatus.SMS_SENT -> Quadruple(PaletteMidnight, PaletteSage, PaletteGold, "ارسال تأیید شد")
+        ForwardStatus.SMS_SENT -> Quadruple(PaletteMidnight, PaletteSage, PaletteGold, "ارسال شد؛ منتظر سرور")
+        ForwardStatus.SMS_DELIVERED -> Quadruple(PaletteMidnight, PaletteSage, PaletteGold, "تحویل هاب؛ منتظر سرور")
     }
 
     Box(

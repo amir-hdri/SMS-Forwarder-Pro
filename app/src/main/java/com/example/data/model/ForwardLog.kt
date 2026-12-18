@@ -2,6 +2,7 @@ package com.example.data.model
 
 import androidx.room.Entity
 import androidx.room.ColumnInfo
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class ForwardStatus {
@@ -10,7 +11,8 @@ enum class ForwardStatus {
     SKIPPED,
     PENDING,
     SMS_DISPATCHED,
-    SMS_SENT
+    SMS_SENT,
+    SMS_DELIVERED
 }
 
 enum class SmsType {
@@ -20,7 +22,7 @@ enum class SmsType {
     OTHER                // سایر پیامک‌های دریافتی
 }
 
-@Entity(tableName = "forward_logs")
+@Entity(tableName = "forward_logs", indices = [Index(value = ["messageFingerprint", "recipientPhone", "receivedTimestamp"])])
 data class ForwardLog(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,

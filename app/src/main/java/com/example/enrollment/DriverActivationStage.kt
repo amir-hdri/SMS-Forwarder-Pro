@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.model.ForwardConfig
 import com.example.network.ServerHealthState
 import com.example.network.ServerHealthStatus
+import com.example.network.driverHealthProfileId
 import org.json.JSONObject
 
 /** Observable Driver activation and readiness stages without exposing tokens, OTPs, or identifiers. */
@@ -30,7 +31,8 @@ data class DriverActivationTrace(
     val lastHealthObservedAtMs: Long? = null,
     val throttledUntilMs: Long? = null,
     val retryDeadlineMs: Long? = null,
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val healthProfileId: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("last_stage", lastStage.name)
@@ -42,6 +44,7 @@ data class DriverActivationTrace(
         firstHealthHandoffAtMs?.let { put("first_health_handoff_at_ms", it) }
         firstHealthReceiptAtMs?.let { put("first_health_receipt_at_ms", it) }
         lastHealthObservedAtMs?.let { put("last_health_observed_at_ms", it) }
+        healthProfileId?.let { put("health_profile_id", it) }
         throttledUntilMs?.let { put("throttled_until_ms", it) }
         retryDeadlineMs?.let { put("retry_deadline_ms", it) }
         put("updated_at_ms", updatedAtMs)
@@ -69,7 +72,8 @@ data class DriverActivationTrace(
                     lastHealthObservedAtMs = optLongOrNull("last_health_observed_at_ms"),
                     throttledUntilMs = optLongOrNull("throttled_until_ms"),
                     retryDeadlineMs = optLongOrNull("retry_deadline_ms"),
-                    updatedAtMs = json.optLong("updated_at_ms", 0L)
+                    updatedAtMs = json.optLong("updated_at_ms", 0L),
+                    healthProfileId = json.optString("health_profile_id").takeIf { it.isNotBlank() }
                 )
             }.getOrDefault(DriverActivationTrace())
         }
@@ -124,6 +128,11 @@ internal class DriverActivationStageStore(
         activationStopped: Boolean = false
     ): DriverActivationSnapshot {
         val trace = loadTrace()
+        val profileId = driverHealthProfileId(config)
+        val currentHealth = healthState.takeIf { profileId != null && it.driverProfileId == profileId }
+        val traceMatchesProfile = profileId != null && trace.healthProfileId == profileId
+        val latestSuccess = maxOf(currentHealth?.lastSuccessTimestamp ?: 0L,
+            trace.lastHealthObservedAtMs?.takeIf { traceMatchesProfile } ?: 0L)
         val moment = now()
         val pendingBootstrap = pendingBootstrapJson?.let { runCatching { JSONObject(it) }.getOrNull() }
         val bootstrapExpiresAt = pendingBootstrap?.optLong("expires_at", 0L)?.takeIf { it > 0L }
@@ -146,9 +155,8 @@ internal class DriverActivationStageStore(
             smsDispatchedAtMs = trace.smsDispatchedAtMs,
             grantAppliedAtMs = trace.grantAppliedAtMs,
             firstHealthHandoffAtMs = trace.firstHealthHandoffAtMs,
-            firstHealthReceiptAtMs = trace.firstHealthReceiptAtMs,
-            lastHealthObservedAtMs = maxOf(healthState.lastSuccessTimestamp, trace.lastHealthObservedAtMs ?: 0L)
-                .takeIf { it > 0L }
+            firstHealthReceiptAtMs = trace.firstHealthReceiptAtMs?.takeIf { traceMatchesProfile },
+            lastHealthObservedAtMs = latestSuccess.takeIf { it > 0L }
         )
 
         if (isEnrolled) {
@@ -159,12 +167,11 @@ internal class DriverActivationStageStore(
                     "پروفایل خصوصی حفظ شده، اما ارسال پیامک به درخواست کاربر خاموش است و تا روشن شدن دوباره فعال نمی‌شود."
                 )
             }
-            val latestSuccess = maxOf(healthState.lastSuccessTimestamp, trace.lastHealthObservedAtMs ?: 0L)
-            if (healthState.status == ServerHealthStatus.DISCONNECTED) {
+            if (currentHealth?.status == ServerHealthStatus.DISCONNECTED) {
                 return snapshot(
                     DriverActivationStage.STALE,
                     "سلامت سرور در دسترس نیست",
-                    healthState.lastErrorMessage ?: "آخرین بررسی سلامت با سرور ناموفق بود؛ بررسی بعدی وضعیت را به‌روزرسانی می‌کند."
+                    currentHealth.lastErrorMessage ?: "آخرین بررسی سلامت با سرور ناموفق بود؛ بررسی بعدی وضعیت را به‌روزرسانی می‌کند."
                 )
             }
             if (latestSuccess > 0L) {
@@ -181,6 +188,10 @@ internal class DriverActivationStageStore(
                         "از آخرین تأیید سلامت بیش از ۲۰ دقیقه گذشته است؛ در حال نیاز به بررسی تازه سلامت."
                     )
                 }
+            }
+            if (trace.healthProfileId == null && trace.lastHealthObservedAtMs != null) {
+                return snapshot(DriverActivationStage.STALE, "گزارش سلامت نیاز به بررسی تازه دارد",
+                    "گزارش نسخهٔ قبلی به پروفایل فعلی متصل نیست؛ وضعیت با بررسی بعدی به‌روز می‌شود.")
             }
             return snapshot(
                 DriverActivationStage.GRANT_WITHOUT_HEALTH,

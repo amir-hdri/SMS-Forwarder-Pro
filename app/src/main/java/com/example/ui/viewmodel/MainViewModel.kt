@@ -11,10 +11,12 @@ import com.example.data.model.ForwardConfig
 import com.example.data.model.ForwardLog
 import com.example.data.model.ForwardStatus
 import com.example.data.model.MatchType
+import com.example.data.repository.DriverSmsProbeResult
 import com.example.data.repository.SmsForwardRepository
 import com.example.network.TransmissionResult
 import com.example.service.SmsForwarderService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,8 @@ data class EndpointTestState(
     val isLoading: Boolean = false,
     val result: TransmissionResult? = null
 )
+
+internal data class DriverSmsProbeUiState(val isRunning: Boolean = false, val message: String? = null)
 
 data class DriverActivationUiState(
     val isLoading: Boolean = false,
@@ -77,6 +81,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _driverActivationState = MutableStateFlow(DriverActivationUiState())
     val driverActivationState: StateFlow<DriverActivationUiState> = _driverActivationState.asStateFlow()
     private var driverActivationJob: kotlinx.coroutines.Job? = null
+    private var driverSmsProbeJob: Job? = null
+    private val _driverSmsProbeState = MutableStateFlow(DriverSmsProbeUiState())
+    internal val driverSmsProbeState = _driverSmsProbeState.asStateFlow()
 
     fun resolveDriver(phone: String) {
         resolveAndActivateDriver(phone)
@@ -239,8 +246,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun testDriverSmsRoute() {
+        if (driverSmsProbeJob?.isCompleted == false) return
+        if (com.example.enrollment.DriverActivationRuntime.isActivationStopped(getApplication())) return
+        driverSmsProbeJob = launchSecureAction {
+            _driverSmsProbeState.value = DriverSmsProbeUiState(isRunning = true)
+            try {
+                val message = when (repository.testDriverSmsRoute()) {
+                    DriverSmsProbeResult.NOT_SENT -> "پیامک آزمایشی به مودم تحویل نشد؛ مجوزها، سیم‌کارت و تنظیمات هاب را بررسی کنید."
+                    DriverSmsProbeResult.RECEIPT_UNCONFIRMED -> "درخواست ارسال به مودم تحویل شد؛ دریافت آن در سرور تأیید نشد."
+                    DriverSmsProbeResult.CONFIRMED -> "بارپرو دریافت همین پیامک آزمایشی از مسیر هاب را تأیید کرد."
+                }
+                _driverSmsProbeState.value = DriverSmsProbeUiState(message = message)
+            } finally {
+                _driverSmsProbeState.update { it.copy(isRunning = false) }
+            }
+        }
+    }
+
+    private fun clearDriverSmsProbe() {
+        driverSmsProbeJob?.cancel()
+        _driverSmsProbeState.value = DriverSmsProbeUiState()
+    }
+
     fun resetDriverActivation(): kotlinx.coroutines.Job {
         driverActivationJob?.cancel()
+        clearDriverSmsProbe()
         _driverActivationState.value = DriverActivationUiState()
         return viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
@@ -301,7 +332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         ) {
                             activationRuntime.markHealthCheckHandoffIfPending()
-                            runCatching { repository.performAuthenticatedDriverHealthCheck(getApplication()) }
+                            runCatching { repository.performHeartbeatAndCommandPoll() }
                         }
                     }
                 } else {
@@ -401,16 +432,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun launchSecureAction(operation: suspend () -> Unit) {
-        viewModelScope.launch {
-            if (_secureStorageError.value != null) return@launch
-            try {
-                operation()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                showSecureStorageFailure(error)
-            }
+    private fun launchSecureAction(operation: suspend () -> Unit): Job = viewModelScope.launch {
+        if (_secureStorageError.value != null) return@launch
+        try {
+            operation()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            showSecureStorageFailure(error)
         }
     }
 
@@ -564,6 +593,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleMasterSwitch(enabled: Boolean) {
         if (!enabled && com.example.BuildConfig.APP_ROLE == "DRIVER") {
             driverActivationJob?.cancel()
+            clearDriverSmsProbe()
             try { activationRuntime.stopPendingActivation() }
             catch (error: Exception) { showSecureStorageFailure(error) }
             _driverActivationState.update { it.copy(isLoading = false, errorMessage = null, progressMessage = null, successMessage = null) }

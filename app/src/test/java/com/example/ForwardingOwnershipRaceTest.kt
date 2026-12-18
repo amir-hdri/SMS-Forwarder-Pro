@@ -135,8 +135,8 @@ class ForwardingOwnershipRaceTest {
 
     @Test fun actualHttpBackoffCannotUseAStoppedProfileOrInitiateGsmFallback() = runBlocking {
         supervisorScope {
-            OwnedHttpProxy().use { wire ->
-                repository.updateConfig { it.copy(maxRetries = 1, enableSmsFallback = true) }
+            OwnedHttpServer().use { wire ->
+                repository.updateConfig { it.copy(maxRetries = 1, enableSmsFallback = true, endpointUrl = wire.endpoint, allowCleartextTransport = true) }
                 repository = SmsForwardRepository(db, SmsForwarderClient(wire.client), context)
                 val id = insert()
                 val original = repository.getLogById(id)
@@ -157,7 +157,8 @@ class ForwardingOwnershipRaceTest {
 
     @Test fun actualHttpCoroutineCancellationRetainsTheOutbox() = runBlocking {
         supervisorScope {
-            OwnedHttpProxy(holdResponse = true).use { wire ->
+            OwnedHttpServer(holdResponse = true).use { wire ->
+                repository.updateConfig { it.copy(endpointUrl = wire.endpoint, allowCleartextTransport = true) }
                 repository = SmsForwardRepository(db, SmsForwarderClient(wire.client), context)
                 val id = insert()
                 val original = repository.getLogById(id)
@@ -220,14 +221,14 @@ class ForwardingOwnershipRaceTest {
         assertEquals(0, requests.get())
     }
 
-    /** Real TCP retains the selected Central URL; every socket goes only to our explicit loopback proxy. */
-    private class OwnedHttpProxy(private val holdResponse: Boolean = false) : AutoCloseable {
+    /** Real TCP on an owned debug loopback, with a controllable server response. */
+    private class OwnedHttpServer(private val holdResponse: Boolean = false) : AutoCloseable {
         val requests = AtomicInteger()
         val firstReceived = CountDownLatch(1)
         val releaseResponse = CountDownLatch(1)
         private val executor = java.util.concurrent.Executors.newCachedThreadPool()
         private val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
-            this.executor = this@OwnedHttpProxy.executor
+            this.executor = this@OwnedHttpServer.executor
             createContext("/") { exchange ->
                 exchange.requestBody.use { it.readBytes() }
                 requests.incrementAndGet()
@@ -241,8 +242,8 @@ class ForwardingOwnershipRaceTest {
             }
             start()
         }
-        val client = OkHttpClient.Builder().proxy(java.net.Proxy(java.net.Proxy.Type.HTTP,
-            java.net.InetSocketAddress("127.0.0.1", server.address.port))).callTimeout(5, TimeUnit.SECONDS).build()
+        val endpoint = "http://127.0.0.1:${server.address.port}/api/v1/otp/sms-forwarder/09120000001"
+        val client = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
         override fun close() { releaseResponse.countDown(); server.stop(0); executor.shutdownNow() }
     }
 }

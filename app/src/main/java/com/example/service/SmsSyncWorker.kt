@@ -46,7 +46,7 @@ class SmsSyncWorker(
                 }
 
                 // If already forwarded successfully, complete
-                if (log.status == ForwardStatus.SUCCESS || log.status == ForwardStatus.SKIPPED || log.status == ForwardStatus.SMS_SENT) {
+                if (log.status == ForwardStatus.SUCCESS || log.status == ForwardStatus.SKIPPED) {
                     return Result.success()
                 }
 
@@ -97,8 +97,9 @@ class SmsSyncWorker(
                 }
             } else {
                 // Batch sync offline/failed messages
-                val count = repository.syncOfflinePendingLogs()
-                Result.success(workDataOf("synced_count" to count))
+                val recovery = repository.recoverOfflinePendingLogs()
+                if (recovery.retryable && runAttemptCount < MAX_RETRIES) Result.retry()
+                else Result.success(workDataOf("synced_count" to recovery.confirmed))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

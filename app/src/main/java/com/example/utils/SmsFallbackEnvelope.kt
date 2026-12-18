@@ -9,7 +9,9 @@ data class ParsedEnvelope(
     val timestamp: Long,
     val code: String,
     val signature: String
-)
+) {
+    val timestampMs: Long get() = if (timestamp <= 100_000_000_000L) timestamp * 1000L else timestamp
+}
 
 /** One ASCII SMS; the original SMS time binds retries to the HTTP delivery identity. */
 object SmsFallbackEnvelope {

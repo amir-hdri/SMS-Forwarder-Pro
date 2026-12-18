@@ -72,7 +72,7 @@ class MaintenanceConfigRaceTest {
         PausedRemoteConfigFetch.policyHasMinimum = true
         PausedUpdateTransfer.reset()
         repository.saveConfig(ForwardConfig(isMasterEnabled = false, userConsentGiven = false,
-            configManifestUrl = "https://synthetic.example.test/config", autoUpdateEnabled = false))
+            configManifestUrl = "http://87.107.160.251/config", autoUpdateEnabled = false))
     }
 
     @After fun close() {
@@ -152,7 +152,7 @@ class MaintenanceConfigRaceTest {
     @Test fun disablingAutomaticUpdatesDuringManifestFetchPreventsDownload() = runBlocking {
         PausedRemoteConfigFetch.release.countDown()
         PausedUpdateTransfer.checkRelease = CountDownLatch(1)
-        repository.updateConfig { it.copy(autoUpdateEnabled = true, updateManifestUrl = "https://synthetic.example.test/release") }
+        repository.updateConfig { it.copy(autoUpdateEnabled = true, updateManifestUrl = "http://87.107.160.251/release") }
         val work = async(Dispatchers.IO) { MaintenanceWorker(context, workerParameters()).doWork() }
         try {
             assertTrue(PausedUpdateTransfer.checkReached.await(5, TimeUnit.SECONDS))
@@ -167,7 +167,7 @@ class MaintenanceConfigRaceTest {
     @Test fun disablingAutomaticUpdatesDuringApkDownloadPreventsInstallation() = runBlocking {
         PausedRemoteConfigFetch.release.countDown()
         PausedUpdateTransfer.downloadRelease = CountDownLatch(1)
-        repository.updateConfig { it.copy(autoUpdateEnabled = true, updateManifestUrl = "https://synthetic.example.test/release") }
+        repository.updateConfig { it.copy(autoUpdateEnabled = true, updateManifestUrl = "http://87.107.160.251/release") }
         val work = async(Dispatchers.IO) { MaintenanceWorker(context, workerParameters()).doWork() }
         try {
             assertTrue(PausedUpdateTransfer.downloadReached.await(5, TimeUnit.SECONDS))
@@ -183,7 +183,7 @@ class MaintenanceConfigRaceTest {
         UpdateStore.getInstance(context).blockedByMandatoryUpdate = true
         PausedRemoteConfigFetch.release.countDown()
         PausedRemoteConfigFetch.policyOverride = 2L to 0
-        repository.updateConfig { it.copy(autoUpdateEnabled = false, updateManifestUrl = "https://synthetic.example.test/release") }
+        repository.updateConfig { it.copy(autoUpdateEnabled = false, updateManifestUrl = "http://87.107.160.251/release") }
         assertEquals(ListenableWorker.Result.success(), MaintenanceWorker(context, workerParameters()).doWork())
         assertEquals(0L, PausedUpdateTransfer.checkReached.count)
         assertFalse(UpdateStore.getInstance(context).blockedByMandatoryUpdate)
@@ -210,7 +210,7 @@ class MaintenanceConfigRaceTest {
 @Implements(com.example.update.AppUpdateManager::class, isInAndroidSdk = false)
 class PausedUpdateTransfer {
     @Implementation fun check(url: String, continuation: Continuation<com.example.update.UpdateCheck>): Any {
-        check(url == "https://synthetic.example.test/release")
+        check(url == "http://87.107.160.251/release")
         checkReached.countDown()
         check(checkRelease.await(5, TimeUnit.SECONDS))
         val context = ApplicationProvider.getApplicationContext<Application>()
@@ -252,7 +252,7 @@ class PausedRemoteConfigFetch {
 
     @Implementation fun fetch(url: String, audience: String, knownVersion: Long,
         continuation: Continuation<ConfigFetch>): Any {
-        check(url == "https://synthetic.example.test/config")
+        check(url == "http://87.107.160.251/config")
         reached.countDown()
         check(release.await(5, TimeUnit.SECONDS)) { "Controlled fetch release timed out" }
         val role = if (audience.endsWith(".driver")) "driver" else "hub"

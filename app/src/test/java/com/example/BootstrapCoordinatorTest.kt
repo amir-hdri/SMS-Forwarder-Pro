@@ -273,4 +273,156 @@ class BootstrapCoordinatorTest {
         assertEquals(1, challengeCalls)
         assertTrue(events.count { it is BootstrapEvent.Throttled } >= 2)
     }
+
+    @Test fun challengeRateLimitHonorsServerRetryAfterSeconds() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var staged: String? = null
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ -> throw BootstrapHttpException(429, "challenge", retryAfterSeconds = 7) },
+            poll = { _, _, _ -> error("No nonce yet") },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> true },
+            now = { 10_000L },
+            throttlePause = {}
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected 429")
+        } catch (error: BootstrapHttpException) {
+            assertEquals(429, error.code)
+        }
+        assertEquals(17_000L, JSONObject(staged!!).getLong("throttled_until"))
+    }
+
+    @Test fun pollRateLimitHonorsServerRetryAfterSeconds() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var staged: String? = null
+        var polls = 0
+        val events = mutableListOf<BootstrapEvent>()
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ ->
+                JSONObject().put("protocol", "barpro-bootstrap-v1").put("nonce", "n".repeat(43)).put("expires_in", 900)
+                    .put("hub_phone_mci", "09120000002").put("hub_phone_irancell", "09350000003")
+            },
+            poll = { _, _, _ ->
+                polls++
+                if (polls == 1) throw BootstrapHttpException(429, "poll", retryAfterSeconds = 42)
+                JSONObject().put("status", "pending")
+            },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> true },
+            now = { 100_000L },
+            pause = {},
+            throttlePause = {},
+            onEvent = { events.add(it) }
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected BootstrapPending while throttled")
+        } catch (_: BootstrapPending) {
+        }
+        val throttled = events.filterIsInstance<BootstrapEvent.Throttled>()
+        assertTrue(throttled.isNotEmpty())
+        assertEquals(142_000L, throttled.first().untilMs)
+    }
+
+    @Test fun simOriginMismatchRotatesToNextSimImmediatelyWithSameDestination() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var staged: String? = null
+        var dispatchAttempts = 0
+        var forcedSends = 0
+        val destinationsSent = mutableListOf<String>()
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ ->
+                JSONObject().put("protocol", "barpro-bootstrap-v1").put("nonce", "n".repeat(43)).put("expires_in", 900)
+                    .put("hub_phone_mci", "09120000002").put("hub_phone_irancell", "09350000003")
+            },
+            poll = { _, _, _ -> throw BootstrapHttpException(403, "poll", reason = "sim_origin_mismatch") },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { destination, _, _ -> dispatchAttempts++; destinationsSent.add(destination); true },
+            forceSendSms = { destination, _, _ -> forcedSends++; dispatchAttempts++; destinationsSent.add(destination); true },
+            now = { 1_000_000L },
+            pause = {},
+            throttlePause = {},
+            smsState = { nonce ->
+                if (dispatchAttempts == 0) null
+                else BootstrapSmsDispatch.State(
+                    nonce = nonce,
+                    attemptAt = 970_000L,
+                    attempts = dispatchAttempts,
+                    status = "sent",
+                    retryAt = 1_090_000L,
+                    message = null,
+                    subscriptionCount = 2
+                )
+            }
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected terminal 403 after rotations are exhausted")
+        } catch (error: BootstrapHttpException) {
+            assertEquals(403, error.code)
+            assertEquals("sim_origin_mismatch", error.reason)
+        }
+        assertEquals(4, forcedSends)
+        // Destination must not rotate in lockstep with the SIM: with two candidate
+        // SIMs the hub destination changes only after both SIMs were tried.
+        assertEquals(
+            listOf("09120000002", "09120000002", "09350000003", "09350000003", "09120000002"),
+            destinationsSent
+        )
+    }
+
+    @Test fun poll403RegistrationDenialSurfacesExactReasonWithoutRotation() = runBlocking {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        var staged: String? = null
+        var sends = 0
+        var forcedSends = 0
+        val coordinator = BootstrapCoordinator(
+            "https://fleet.example.test".toHttpUrl(),
+            DeviceBootstrapKey { pair },
+            challenge = { _, _, _ ->
+                JSONObject().put("protocol", "barpro-bootstrap-v1").put("nonce", "n".repeat(43)).put("expires_in", 900)
+                    .put("hub_phone_mci", "09120000002").put("hub_phone_irancell", "09350000003")
+            },
+            poll = { _, _, _ ->
+                throw BootstrapHttpException(
+                    403, "poll", reason = "no_active_registration", deniedAt = "1800000000"
+                )
+            },
+            stage = { staged = it },
+            loadStage = { staged },
+            permissionsGranted = { true },
+            sendSms = { _, _, _ -> sends++; true },
+            forceSendSms = { _, _, _ -> forcedSends++; true },
+            pause = {}
+        )
+        try {
+            coordinator.start("09120000001", "synthetic-device")
+            fail("Expected 403")
+        } catch (error: BootstrapHttpException) {
+            assertEquals(403, error.code)
+            val message = error.message.orEmpty()
+            assertEquals("no_active_registration", error.reason)
+            assertEquals("1800000000", error.deniedAt)
+            assertTrue(message, message.contains("ثبت"))
+            val expectedTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(1_800_000_000_000L))
+            assertTrue(message, message.contains(expectedTime))
+        }
+        assertEquals(1, sends)
+        assertEquals(0, forcedSends)
+    }
 }

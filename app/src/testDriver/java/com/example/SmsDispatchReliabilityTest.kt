@@ -27,6 +27,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -147,7 +152,71 @@ class SmsDispatchReliabilityTest {
         assertTrue(repository.handleSmsDispatchResult(id, second.lastRetryTimestamp!!, android.app.Activity.RESULT_OK, false))
         assertEquals(ForwardStatus.SMS_SENT, repository.getLogById(id)!!.status)
         assertTrue(repository.handleSmsDispatchResult(id, second.lastRetryTimestamp, android.app.Activity.RESULT_OK, true, SmsDispatch.DeliveryReport.DELIVERED))
-        assertEquals(ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
+        assertEquals(ForwardStatus.SMS_DELIVERED, repository.getLogById(id)!!.status)
+    }
+
+    @Test fun modemAcknowledgementRequiresAnExactServerReceiptBeforeSuccess() = runBlocking {
+        val id = insert()
+        val cast = requireNotNull(repository.getLogById(id))
+        db.forwardLogDao().updateLog(cast.copy(status = ForwardStatus.SMS_SENT))
+        val phone = "09120000001"
+        val digits = "543210"
+        val expected = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$phone\u0000$digits\u0000${cast.receivedTimestamp}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val reader = SmsForwardRepository(db, SmsForwarderClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            check(request.url.scheme == "http" && request.url.host == "87.107.160.251" && request.url.port == 80 &&
+                request.url.encodedPath.endsWith("/$phone"))
+            if (body.getString("event") == "SMS_RECEIVED") {
+                return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(503).message("Fixture cannot accept a direct submission yet").body("{}".toResponseBody()).build()
+            }
+            check(body.getString("event") == "OTP_RECEIPT_STATUS" && body.getString("message_id") == expected)
+            check(!body.has("code"))
+            val reply = if (reads.incrementAndGet() == 1) { """{"success":true,"status":"otp_pending"}""" }
+                else """{"success":true,"status":"otp_received","phone":"$phone","message_id":"$expected","received_at":1800000000}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(reply.toResponseBody()).build()
+        }.build()), context)
+
+        val pending = reader.transmitPendingLog(id)
+        assertFalse(pending.isSuccess)
+        assertTrue(pending.isRetryable)
+        assertEquals(ForwardStatus.SMS_SENT, reader.getLogById(id)?.status)
+        assertTrue(reader.transmitPendingLog(id).isSuccess)
+        assertEquals(ForwardStatus.SUCCESS, reader.getLogById(id)?.status)
+        assertEquals(2, reads.get())
+        assertNull(shadowOf(modem()).lastSentTextMessageParams)
+    }
+
+    @Test fun pendingCarrierReceiptCanRecoverOverHttpWithoutPayingForAnotherSms() = runBlocking {
+        val id = insert()
+        val original = requireNotNull(repository.getLogById(id))
+        db.forwardLogDao().updateLog(original.copy(status = ForwardStatus.SMS_DELIVERED))
+        val events = mutableListOf<String>()
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            val event = body.getString("event")
+            events += event
+            val reply = if (event == "OTP_RECEIPT_STATUS") {
+                """{"success":true,"status":"otp_pending"}"""
+            } else {
+                assertEquals(original.receivedTimestamp, body.getLong("timestamp"))
+                """{"success":true,"status":"success","otp_detected":true}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(reply.toResponseBody()).build()
+        }.build()
+        val recovery = SmsForwardRepository(db, SmsForwarderClient(transport), context)
+
+        assertTrue(recovery.transmitPendingLog(id).isSuccess)
+        assertEquals(listOf("OTP_RECEIPT_STATUS", "SMS_RECEIVED"), events)
+        assertEquals(ForwardStatus.SUCCESS, recovery.getLogById(id)?.status)
+        assertNull(shadowOf(modem()).lastSentTextMessageParams)
     }
 
     @Test fun aDeliveryReportArrivingFirstCannotBeDowngradedByTheSentCallback() = runBlocking {
@@ -156,7 +225,7 @@ class SmsDispatchReliabilityTest {
         val attempt = repository.getLogById(id)!!.lastRetryTimestamp!!
         assertTrue(repository.handleSmsDispatchResult(id, attempt, android.app.Activity.RESULT_OK, true, SmsDispatch.DeliveryReport.DELIVERED))
         assertFalse(repository.handleSmsDispatchResult(id, attempt, android.app.Activity.RESULT_OK, false))
-        assertEquals(ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
+        assertEquals(ForwardStatus.SMS_DELIVERED, repository.getLogById(id)!!.status)
     }
 
     @Test fun noServiceWaitsForRadioRecoveryInsteadOfBurningEverySendAttempt() = runBlocking {
@@ -213,7 +282,7 @@ class SmsDispatchReliabilityTest {
         deliver(send.deliveryIntent, report(0x20))
         assertNotEquals("A temporary pending report is not receipt by the Hub", ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
         deliver(send.deliveryIntent, report(0x00))
-        assertEquals(ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
+        assertEquals(ForwardStatus.SMS_DELIVERED, repository.getLogById(id)!!.status)
     }
 
     @Test fun permanentDeliveryFailureUsesAlternateHubInsteadOfRecordingSuccess() = runBlocking {
@@ -222,14 +291,20 @@ class SmsDispatchReliabilityTest {
         val first = repository.getLogById(id)!!
         val send = shadowOf(modem()).lastSentTextMessageParams
         deliver(send.deliveryIntent, report(0x40))
-        withTimeout(3_000) {
-            while (repository.getLogById(id)!!.let { it.retryCount == first.retryCount && it.status != ForwardStatus.SUCCESS }) delay(10)
+        val alternate = withTimeout(3_000) {
+            // The durable next attempt is written before the modem receives its callback.
+            var dispatched = shadowOf(modem()).lastSentTextMessageParams
+            while (dispatched.sentIntent == send.sentIntent) {
+                delay(10)
+                dispatched = shadowOf(modem()).lastSentTextMessageParams
+            }
+            dispatched
         }
         val retried = repository.getLogById(id)!!
         assertEquals("A permanent TP-status failure must remain recoverable; attempts=${retried.retryCount}, error=${retried.errorMessage}", ForwardStatus.SMS_DISPATCHED, retried.status)
         assertEquals(2, retried.retryCount)
         assertNotEquals(first.lastRetryTimestamp, retried.lastRetryTimestamp)
-        assertNotEquals(send.destinationAddress, shadowOf(modem()).lastSentTextMessageParams.destinationAddress)
+        assertNotEquals(send.destinationAddress, alternate.destinationAddress)
     }
 
     @Test fun missingDeliveryPduCannotConfirmHubReceipt() = runBlocking {
@@ -271,8 +346,8 @@ class SmsDispatchReliabilityTest {
         repository.transmitPendingLog(id)
         val attempt = repository.getLogById(id)!!.lastRetryTimestamp!!
         repository.handleSmsDispatchResult(id, attempt, android.app.Activity.RESULT_OK, true, SmsDispatch.DeliveryReport.DELIVERED)
-        assertEquals(ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
+        assertEquals(ForwardStatus.SMS_DELIVERED, repository.getLogById(id)!!.status)
         repository.updateLogStatus(id, ForwardStatus.FAILED, "stale worker expiry snapshot")
-        assertEquals("Expiry/error writers must reread and preserve acknowledged success", ForwardStatus.SUCCESS, repository.getLogById(id)!!.status)
+        assertEquals("Generic errors must preserve the carrier receipt", ForwardStatus.SMS_DELIVERED, repository.getLogById(id)!!.status)
     }
 }

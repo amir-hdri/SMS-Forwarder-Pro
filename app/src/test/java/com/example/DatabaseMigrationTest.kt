@@ -70,7 +70,7 @@ class DatabaseMigrationTest {
         AppDatabase.getDatabase(context)
         // Isolated named database running the full registered chain, no destructive fallback.
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10).build()
+            .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11).build()
         try {
             val config = migrated.forwardConfigDao().getConfig()!!
             assertEquals("09120000001", config.driverPhone)
@@ -97,13 +97,28 @@ class DatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val name = "migration-9-10-test.db"
         seedLegacyDatabase(name, "schema-v9.sql", version = 9)
+        SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null).use { old ->
+            for ((id, code) in listOf(1 to "NULL", 2 to "200")) {
+                old.execSQL("""INSERT INTO forward_logs (id, sender, messageBody, receivedTimestamp, status,
+                    httpStatusCode, responseSummary, isEncrypted, endpointUrl, durationMs, driverId, smsType,
+                    retryCount, lastRetryTimestamp, simSlot, encryptedBody, recipientPhone, messageFingerprint)
+                    VALUES ($id, '20007777', '***', 1000, 'SUCCESS', $code,
+                    'شبکه تحویل پیامک به گوشی هاب را تأیید کرد؛ ثبت سرور را در پنل بررسی کنید.',
+                    0, '', 0, '', 'UTCMS_OTP', 1, 1100, 'SIM 1', 'sealed', '09120000001', 'fixture-$id')""")
+            }
+        }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_9_10).build()
+            .addMigrations(AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11).build()
         try {
             val config = migrated.forwardConfigDao().getConfig()!!
             assertEquals("09120000002", config.fallbackServerPhoneNumber)
             assertEquals("", config.hubIrancellPhoneNumber)
             assertEquals("09120000001", config.driverPhone)
+            val legacy = requireNotNull(migrated.forwardLogDao().findCapture("fixture-1", "09120000001", 1000))
+            assertEquals(com.example.data.model.ForwardStatus.SMS_DELIVERED, legacy.status)
+            assertEquals(1100L, legacy.lastRetryTimestamp)
+            assertEquals("sealed", legacy.encryptedBody)
+            assertEquals(com.example.data.model.ForwardStatus.SUCCESS, migrated.forwardLogDao().getLogById(2)?.status)
             migrated.openHelper.readableDatabase.query("SELECT label FROM filter_rules WHERE id = 1").use {
                 assertTrue(it.moveToFirst())
                 assertEquals("original rule", it.getString(0))

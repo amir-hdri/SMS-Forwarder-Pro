@@ -172,7 +172,7 @@ object PermissionHelper {
             PermissionItemInfo(
                 id = "send_sms",
                 title = "ارسال پیامک پشتیبان اضطراری (SEND_SMS)",
-                description = "ارسال کد و وضعیت سلامت راننده با پیامک به هاب بارپرو؛ برای برنامه راننده ضروری است.",
+                description = "ارسال کد بارنامه به هاب بارپرو در صورت قطعی اینترنت و ارسال پیامک آزمایشی به درخواست راننده.",
                 isGranted = isSendSmsGranted(context),
                 isRequired = com.example.BuildConfig.APP_ROLE == "DRIVER",
                 permissionType = PermissionType.RUNTIME_PERMISSION,

@@ -31,6 +31,7 @@ class BootstrapCoordinator(
     private val loadStage: () -> String?,
     private val permissionsGranted: () -> Boolean,
     private val sendSms: (String, String, String) -> Boolean,
+    private val forceSendSms: ((String, String, String) -> Boolean)? = null,
     private val progress: (String) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: suspend () -> Unit = { delay(3_000) },
@@ -39,6 +40,10 @@ class BootstrapCoordinator(
     private val onEvent: (BootstrapEvent) -> Unit = {}
 ) {
     private val mutex = Mutex()
+
+    /** Server-provided Retry-After wins; the fixed window is only the fallback. */
+    private fun throttleWaitMs(error: BootstrapHttpException): Long =
+        ((error.retryAfterSeconds ?: (THROTTLE_RETRY_MS / 1000L)) * 1000L).coerceIn(5_000L, 900_000L)
 
     suspend fun start(phone: String, deviceId: String): EnrollmentCredentials = mutex.withLock {
         val normalized = SmsParser.normalizePhoneNumber(phone)
@@ -69,7 +74,7 @@ class BootstrapCoordinator(
                 challenge(normalized, deviceId, publicKey)
             } catch (error: BootstrapHttpException) {
                 if (error.code == 429) {
-                    val until = now() + THROTTLE_RETRY_MS
+                    val until = now() + throttleWaitMs(error)
                     pending.put("throttled_until", until)
                     stage(pending.toString())
                     onEvent(BootstrapEvent.Throttled(until))
@@ -104,6 +109,30 @@ class BootstrapCoordinator(
         val nonce = pending.getString("nonce")
         val protocol = pending.optString("protocol", DeviceBootstrapKey.PROTOCOL)
         require(protocol == if (normalized.isEmpty()) DeviceBootstrapKey.AUTOMATIC_PROTOCOL else DeviceBootstrapKey.PROTOCOL)
+        var rotatedForAttempt = -1
+        suspend fun dispatchNow(attemptCount: Int, force: Boolean) {
+            progress("در حال ارسال پیامک تأیید از سیم‌کارت انتخاب‌شده…")
+            pending.put("sent", true); stage(pending.toString())
+            val destinations = pending.optJSONArray("destinations")
+            // Decouple the hub destination from the SIM rotation: the destination
+            // changes only after every candidate SIM was tried once, so all
+            // SIM x destination pairs are covered within the attempt budget.
+            val subscriptionCount =
+                (smsState?.invoke(nonce)?.subscriptionCount ?: 1).coerceAtLeast(1)
+            val destination = if (destinations != null && destinations.length() > 0)
+                destinations.getString((attemptCount / subscriptionCount) % destinations.length())
+            else pending.getString("destination")
+            val sender = if (force) (forceSendSms ?: sendSms) else sendSms
+            val sent = try { sender(destination, nonce, normalized) }
+            catch (error: Exception) {
+                pending.put("sent", false); stage(pending.toString()); throw error
+            }
+            if (!sent) {
+                pending.put("sent", false); stage(pending.toString())
+                error("ارسال پیامک انجام نشد؛ سیم‌کارت و اعتبار پیامک را بررسی کنید.")
+            }
+            onEvent(BootstrapEvent.SmsDispatched(now()))
+        }
         var consecutivePollNetworkErrors = 0
         var throttledUntil = pending.optLong("throttled_until", 0L)
         repeat(60) {
@@ -119,22 +148,7 @@ class BootstrapCoordinator(
             // until the persisted window passes, this challenge only polls.
             val needsDispatch = now() >= throttledUntil && if (smsState == null) !pending.getBoolean("sent")
                 else attempt == null || (now() >= attempt.retryAt && attempt.attempts < com.example.utils.SmsDispatch.MAX_ATTEMPTS)
-            if (needsDispatch) {
-                progress("در حال ارسال پیامک تأیید از سیم‌کارت انتخاب‌شده…")
-                pending.put("sent", true); stage(pending.toString())
-                val destinations = pending.optJSONArray("destinations")
-                val destination = if (destinations != null && destinations.length() > 0)
-                    destinations.getString((attempt?.attempts ?: 0) % destinations.length()) else pending.getString("destination")
-                val sent = try { sendSms(destination, nonce, normalized) }
-                catch (error: Exception) {
-                    pending.put("sent", false); stage(pending.toString()); throw error
-                }
-                if (!sent) {
-                    pending.put("sent", false); stage(pending.toString())
-                    error("ارسال پیامک انجام نشد؛ سیم‌کارت و اعتبار پیامک را بررسی کنید.")
-                }
-                onEvent(BootstrapEvent.SmsDispatched(now()))
-            }
+            if (needsDispatch) dispatchNow(attempt?.attempts ?: 0, force = false)
             progress(attempt?.message ?: "در انتظار تأیید پیامک توسط هاب…")
             val grant = try {
                 poll(nonce, deviceId, key.signature(nonce, deviceId, protocol)).also {
@@ -147,13 +161,44 @@ class BootstrapCoordinator(
                     // bounded window and persist it, so a restart, a network
                     // drop or the next foreground resumes this attempt
                     // instead of starting another one or resending the SMS.
-                    throttledUntil = now() + THROTTLE_RETRY_MS
+                    val waitMs = throttleWaitMs(error)
+                    throttledUntil = now() + waitMs
                     pending.put("throttled_until", throttledUntil)
                     stage(pending.toString())
                     onEvent(BootstrapEvent.Throttled(throttledUntil))
-                    progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از چند دقیقه ادامه می‌یابد.")
+                    progress("سرور موقتاً درخواست‌ها را محدود کرده؛ همین تلاش پس از ${waitMs / 1000} ثانیه ادامه می‌یابد.")
                     throttlePause()
                     return@repeat
+                }
+                if (error.code == 403 && error.reason == REASON_SIM_ORIGIN_MISMATCH) {
+                    // The Hub proved a SMS from another SIM: this challenge can
+                    // still succeed from the SIM that carries the entered number.
+                    // Rotate immediately instead of aborting the activation.
+                    val state = smsState?.invoke(nonce)
+                    val attempts = state?.attempts ?: 0
+                    val mayRotate = state != null &&
+                        attempts < com.example.utils.SmsDispatch.MAX_ATTEMPTS &&
+                        rotatedForAttempt != attempts &&
+                        now() - state.attemptAt >= ROTATION_MIN_INTERVAL_MS
+                    if (mayRotate) {
+                        rotatedForAttempt = attempts
+                        progress("پیامک تأیید از سیم‌کارت دیگری رسیده است؛ ارسال از سیم‌کارت دیگر همین تلاش تکرار می‌شود…")
+                        try {
+                            dispatchNow(attempts, force = true)
+                        } catch (_: BootstrapSmsNotSent) {
+                            throw error
+                        }
+                        pause()
+                        return@repeat
+                    }
+                    if (state != null && attempts < com.example.utils.SmsDispatch.MAX_ATTEMPTS &&
+                        rotatedForAttempt != attempts
+                    ) {
+                        // The Hub has not proved the latest SIM yet; keep polling it.
+                        progress("در انتظار تأیید پیامک توسط هاب…")
+                        pause()
+                        return@repeat
+                    }
                 }
                 throw error
             } catch (error: IOException) {
@@ -184,5 +229,7 @@ class BootstrapCoordinator(
         // The server's own throttle window; the challenge's own deadline
         // still governs how long this same attempt may be resumed.
         internal const val THROTTLE_RETRY_MS = 60_000L
+        internal const val REASON_SIM_ORIGIN_MISMATCH = "sim_origin_mismatch"
+        private const val ROTATION_MIN_INTERVAL_MS = 20_000L
     }
 }

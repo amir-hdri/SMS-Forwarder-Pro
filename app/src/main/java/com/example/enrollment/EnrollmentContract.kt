@@ -55,6 +55,10 @@ object EnrollmentContract {
     /** Full-name equality accepts common Persian keyboard forms, never partial/fuzzy identity. */
     private fun normalizedName(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
         .replace('ي', 'ی').replace('ى', 'ی').replace('ك', 'ک')
+        .replace('آ', 'ا').replace('أ', 'ا').replace('إ', 'ا').replace('ٱ', 'ا')
+        .replace('ة', 'ه')
+        .replace('\u200c', ' ')
+        .replace(Regex("[\u064b-\u065f\u0670]"), "")
         .replace(Regex("[\\s\\p{Z}]+"), " ").trim()
 
     fun requireNameMatch(credentials: EnrollmentCredentials, requestedName: String) {

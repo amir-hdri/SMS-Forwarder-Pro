@@ -50,6 +50,20 @@ class MandatoryUpgradeStateTest {
         store.recordReleaseRequirement(11, 50, 2)
         assertFalse(store.blockedByMandatoryUpdate)
     }
+    @Test fun legacyGateCanRecoverFromTheBundledSignedPoliciesWithoutNetwork() {
+        store.blockedByMandatoryUpdate = true
+        store.reconcileInstalledVersion(19, context)
+        assertFalse(store.needsLegacyPolicy)
+        assertFalse(store.blockedByMandatoryUpdate)
+    }
+
+    @Test fun bundledPolicyCannotResolveARecordedNewerPolicyWithoutItsProof() {
+        store.blockedByMandatoryUpdate = true
+        store.recordConfig(99L)
+        store.reconcileInstalledVersion(19, context)
+        assertTrue(store.needsLegacyPolicy)
+        assertTrue(store.blockedByMandatoryUpdate)
+    }
     @Test fun anOmittedMinimumPreservesTheGateAndAdvancesTheAcceptedPolicyRevision() {
         store.recordConfigRequirement(10, 7, 2)
         store.recordConfigRequirement(null, 7, 3)
