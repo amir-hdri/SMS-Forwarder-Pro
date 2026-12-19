@@ -1,5 +1,7 @@
 # Driver activation from BarPro
 
+**2.5.1 (code 20, 2026-12-18):** Aligned with BarPro server release `6004a6b6` (source commit `5569b2b`). Clients honor server `Retry-After` headers (capped at `900s`) on `429`, parse `X-BarPro-Bootstrap-Reason` and `X-BarPro-Bootstrap-Denied-At` for exact `403` denial messages (all 5 server codes + server rejection time), rotate immediately to the next SIM on `sim_origin_mismatch` with Hub destination decoupled from SIM rotation, prefer MCC/MNC carrier group matching when SIM numbers are unreadable, sign Hub requests using `ServerClock.calibratedNow(context)`, debounce duplicate `BPA1` broadcasts (`BootstrapProofDebounce` + `5s` initial delay on unique `KEEP` work), record only successful pings in `DriverHeartbeatGate` with bounded immediate post-activation retries (max 3), and mirror server Persian/Arabic name normalization in `EnrollmentContract.normalizedName`. See [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md).
+
 **2.5 (code 19):** Driver SIM proof, Hub enrollment and subsequent relay use `http://87.107.160.251:80`. First installs still require the app's one-time Android permissions and the existing authorized activation flow. See [the 2.5 installation contract](INSTALL_2_5.fa.md). The HTTPS and credential descriptions in the dated sections below are historical.
 
 ## Automatic SIM activation — 2026-11-01, version2.1.2/code5

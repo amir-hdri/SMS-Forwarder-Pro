@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.1 — 2026-12-18 (versionCode 20, local APK / phase-1 activation fixes)
+
+- Align with BarPro server release `6004a6b6`: read and honor real server `Retry-After` headers (capped at 900s) on `429` challenge/poll responses, and parse `X-BarPro-Bootstrap-Reason` / `X-BarPro-Bootstrap-Denied-At` to display exact Persian denial reasons (all 5 server codes + server rejection time) on `403`.
+- Rotate immediately to the next SIM on `sim_origin_mismatch` within the same challenge (20s spacing guard) and decouple Hub destination rotation from SIM rotation so all SIM × destination pairs are covered.
+- Prefer MCC/MNC carrier group matching (`CarrierDetector`) when a SIM's own number is unreadable; sign Hub requests with `ServerClock.calibratedNow(context)` across all three client constructors so persisted skew loads.
+- Debounce duplicate `BPA1` activation broadcasts (`BootstrapProofDebounce`) and delay unique Hub work (`initialDelay=5s`, `ExistingWorkPolicy.KEEP`) to coalesce SMS redeliveries without burning proof budget.
+- Record only successful pings in `DriverHeartbeatGate` (failures no longer suppress the next attempt for 30s) and add bounded immediate post-activation retry (max 3 attempts, propagating `CancellationException`).
+- Align Persian/Arabic name normalization (`EnrollmentContract.normalizedName`) with BarPro `_driver_identity_signature` (`ي/ى→ی`, `ك→ک`, `آ/أ/إ/ٱ→ا`, `ة→ه`, ZWNJ, diacritics, whitespace collapse).
+- Signed local APKs from commit `5569b2b` (retained signer `e8a9dec1…868549f5`, non-debuggable, no private Hub asset): Driver `fed86341e2493547ebca4246a502823351a7695e1b7d5e311295d1327cc3c8cb`, Hub `295d9f30edcb7a8c76d9eb2390c49a487222274929f8efb65e795c55a65ddc75`. See [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md).
+
 ## 2.5 — 2026-12-09 (local delivery, versionCode 19)
 
 - Use `http://87.107.160.251:80` for Central enrollment, health, OTP, Hub relay and receipt lookups. Migrate cached Central HTTPS URLs while retaining the device's scoped credentials, STOP decision and consent.

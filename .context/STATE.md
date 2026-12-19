@@ -1,3 +1,12 @@
+# Phase-1 activation fixes & 2.5.1 (code 20) local APKs — 2026-12-18
+- Source commit: `5569b2b` on `main` (paired with BarPro fleet release `6004a6b6` on all 9 hosts / 13 Python roles).
+- Built & verified local signed release APKs with `-PBARPRO_VERSION_CODE=20 -PBARPRO_VERSION_NAME=2.5.1` (now persisted in `gradle.properties`):
+  - `app/build/outputs/distribution/Forward-BarPro-2.5.1/Forward-BarPro-Driver-2.5.1.apk` (`fed86341e2493547ebca4246a502823351a7695e1b7d5e311295d1327cc3c8cb`)
+  - `app/build/outputs/distribution/Forward-BarPro-2.5.1/Forward-BarPro-Hub-2.5.1.apk` (`295d9f30edcb7a8c76d9eb2390c49a487222274929f8efb65e795c55a65ddc75`)
+  - Both: v2 verified with retained signer `e8a9dec1…868549f5`, non-debuggable, no private Hub asset; DEX matches `http://87.107.160.251/api/v1/otp/sms-forwarder`, `09966567754`, `09047119812`, `X-BarPro-Bootstrap-Reason`, `sim_origin_mismatch`, no `https://87.107.160.251`.
+- Docs updated: `RELEASE_2_5_1.fa.md`, `README.md`, `CHANGELOG.md`, `ACTIVATION_ENROLLMENT.md`, `gradle.properties`, `.context/STATE.md`.
+- Note: GitHub latest tag/release is still `v2.1.15` (code 18). Field installation, panel driver registration, and live `prove → grant → heartbeat` remain open.
+
 # Antigravity v2.1.15 OTP contract & activation stage release — 2026-12-08
 ## انتشار عمومی v2.1.15 (code 18) و پاکسازی v2.1.14
 ### هدف جاری
