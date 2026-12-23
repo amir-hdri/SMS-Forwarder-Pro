@@ -1,112 +1,195 @@
 # Project Directory Structure: Forward BarPro (Android Client & Backend)
 # ساختار جامع دایرکتوری و معماری پروژه Forward BarPro
 
-این سند ساختار کامل فایل‌ها، ماژول‌ها و وظایف بخش‌های مختلف پروژه **Forward BarPro** را تشریح می‌کند.
+این سند ساختار واقعی فایل‌ها، ماژول‌ها و وظایف بخش‌های مختلف پروژه **Forward BarPro** را در نسخهٔ **2.5.1 (کد 20)** تشریح می‌کند. پوشه‌های تولیدی/ابزار محلی (`build/`، `.gradle/`، `.idea/`، `.kotlin/`، `.pytest_cache/`، `__pycache__/`، `graphify-out/`) در نمای زیر نیامده‌اند.
 
 ---
 
 ```
-Forward-BarPro/
+SMS-Forwarder-Pro/
 │
-├── BarPro_Forwarder_Compatibility_Audit.xlsx # فایل اکسل ممیزی جامع انطباق ۵ برگی با پلتفرم بارپرو
-├── .env.example                              # نمونه متغیرهای محیطی، کلیدهای محرمانه و تنظیمات سرور
-├── .gitignore                                # قوانین نادیده‌گرفتن فایل‌ها در گیت (Gradle, Python, Pytest)
+├── .github/workflows/ci.yml                  # CI: JDK 21؛ testDriverDebugUnitTest، testHubDebugUnitTest، lintDriverDebug، lintHubDebug
+├── .context/STATE.md                         # وضعیت جاری انتشار/تغییرات (پیش از کارهای بعدی بخوانید)
+├── .env.example                              # نمونهٔ متغیر محیطی قدیمی (GEMINI_API_KEY)
+├── .gitignore
 │
-├── README.md                                 # مستند اصلی و معرفی جامع پروژه، قابلیت‌ها، پیش‌نیازها و راهنما
-├── ARCHITECTURE.md                           # معماری جامع فنی، دیاگرام‌های جریان داده و قرارداد BarProContract
-├── API_DOCUMENTATION.md                      # مستندات کامل وب‌سرویس‌ها، قراردادهای REST، هدرها و کدهای پاسخ
-├── USER_GUIDE.md                             # راهنمای جامع گام‌به‌گام کاربری برای رانندگان ناوگان و تیم فنی
-├── PRIVACY_POLICY.md                         # بیانیه سیاست‌های حفظ حریم خصوصی، امنیت و عدم ذخیره پیام‌های شخصی
-├── PROJECT_STRUCTURE.md                      # ساختار کامل شاخه‌ها و فایل‌ها (همین سند)
-├── OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md    # بررسی عمیق دریافت و ارسال OTP، اصلاح‌ها و موارد باز (۵ یا ۶ رقمی)
+├── README.md                                 # معرفی، نسخهٔ جاری 2.5.1، ویژگی‌ها، قرارداد، مجوزها، دستورهای ساخت/آزمون
+├── AGENTS.md                                 # راهنمای ایجنت‌ها: قراردادها، دستورها، قاعدهٔ انتشار و محدودیت‌ها
+├── ARCHITECTURE.md                           # معماری فنی نسخهٔ 2.5.1: جریان داده، لایه‌ها، امنیت، آزمون‌ها
+├── API_DOCUMENTATION.md                      # قرارداد کامل HTTP بک‌اند محلی: مسیرها، هدرها، replay، OTP، خطاها
+├── USER_GUIDE.md                             # راهنمای کاربری راننده و هاب، فعال‌سازی، مجوزها، عیب‌یابی
+├── PRIVACY_POLICY.md                         # سیاست حریم خصوصی، ماسک‌گذاری، TTL و مرزهای داده
+├── PROJECT_STRUCTURE.md                      # همین سند
+├── CHANGELOG.md                              # تاریخچهٔ نسخه‌ها از 2.1.3 تا 2.5.1
+├── LICENSE                                   # MIT License
+├── metadata.json                             # متادیتای قدیمی پروژه (نام/توضیح)
 │
-├── settings.gradle.kts                       # پیکربندی پروژه‌ها و مخازن گریدل
-├── build.gradle.kts                          # اسکریپت ریشه بیلد پروژه اندروید
-├── gradle.properties                         # تنظیمات حافظه JVM و فلگ‌های AndroidX
+├── ACTIVATION_ENROLLMENT.md                  # قرارداد فعلی فعال‌سازی/ثبت‌نام و snapshotهای تاریخی
+├── AUTOMATIC_ACTIVATION.md                   # snapshot تاریخ‌دار نامزد 2.1.4 (جایگزین‌شده)
+├── HUB_CREDENTIAL_VERIFICATION.md            # snapshot تاریخ‌دار 2026-11-02 (اعتبارنامهٔ هاب)
+├── OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md    # audit تاریخ‌دار مسیر OTP و وضعیت اصلاحات
+├── FLEET_RELAY_VERIFICATION_2026-12-08.fa.md  # گزارش تاریخ‌دار آزمون رله/ناوگان 2026-12-08
 │
+├── RELEASE_2_5_1.fa.md                       # گزارش انتشار محلی 2.5.1 (جاری) + هش APKها
+├── INSTALL_2_5_1.fa.md                       # راهنمای نصب 2.5.1 (جاری)
+├── RELEASE_2_5.fa.md / INSTALL_2_5.fa.md     # تحویل محلی 2.5 (تاریخی)
+├── RELEASE_2_1_15.fa.md / INSTALL_2_1_15.fa.md # انتشار عمومی GitHub v2.1.15 (آخرین عمومی)
+├── RELEASE_2_1_8.fa.md / INSTALL_2_1_8.fa.md # انتشار عمومی 2.1.8 (تاریخی)
+├── RELEASE_2_1_9.fa.md / INSTALL_2_1_9.fa.md # انتشار عمومی 2.1.9 (تاریخی)
+├── RELEASE_2_1_4.md / RELEASE_2_1_5.md / RELEASE_2_1_6.md # گزارش‌های عمومی قدیمی
+├── BarPro_Forwarder_Compatibility_Audit.xlsx  # snapshot ممیزی اکتبر 2026 (v2.4)؛ اعداد آزمون/Otp قدیمی است
+│
+├── settings.gradle.kts                       # نام پروژه و مخازن Gradle
+├── build.gradle.kts                          # اسکریپت ریشه
+├── gradlew / gradlew.bat                     # Gradle Wrapper (نسخهٔ 9.3.1)
+├── gradle.properties                         # نسخهٔ 2.5.1 / کد 20؛ endpoint مرکزی HTTP؛ شماره‌های هاب؛ کلید عمومی کانال امضا
+├── local.properties                          # مسیر Android SDK (فایل محلی، معمولاً untracked)
 ├── gradle/
-│   ├── libs.versions.toml                    # کاتالوگ متمرکز نسخه‌ها، کتابخانه‌ها و پلاگین‌های گریدل
-│   └── wrapper/                              # باینری‌ها و تنظیمات Gradle Wrapper
+│   ├── libs.versions.toml                    # AGP 9.1.1، Kotlin 2.2.10، Compose BOM، Room، WorkManager، OkHttp، Robolectric، Roborazzi
+│   └── wrapper/
+│       ├── gradle-wrapper.jar
+│       └── gradle-wrapper.properties         # distributionUrl: gradle-9.3.1-bin.zip
 │
-├── app/                                      # ماژول اپلیکیشن اندروید (Forward BarPro)
-│   ├── build.gradle.kts                      # وابستگی‌ها و کانفیگ ماژول اپ (Compose, Room, WorkManager, OkHttp)
-│   ├── proguard-rules.pro                    # قوانین ProGuard / R8 برای بهینه‌سازی و محافظت کد
-│   │
+├── tools/
+│   ├── barpro-sign.sh                        # keygen/pubkey/sign/verify اسناد ECDSA-P256 کانال‌های config/update
+│   └── verify-private-hub-assets.py          # کنترل تولید/پاک‌سازی asset خصوصی هاب در بیلدهای عمومی/خصوصی
+│
+├── releases/
+│   └── v2.1.15/                              # تنها tag محلی/راه دور؛ APKها دارایی GitHub release هستند نه فایل مخزن
+│       ├── barpro-driver.config.signed
+│       ├── barpro-driver.update.signed
+│       ├── barpro-hub.config.signed
+│       ├── barpro-hub.update.signed
+│       ├── INSTALL.fa.md
+│       ├── SHA256SUMS
+│       ├── SOURCE_INPUTS.json                # 212 ورودی ثابت سورس کامیت ae2fb...
+│       └── VERIFICATION.json                 # آزمون‌ها/lint/APKهای همان انتشار
+│
+├── app/
+│   ├── build.gradle.kts                      # دو فلور driver/hub، امضای Release، BuildConfig، تسک توزیع APK و تولید asset خصوصی هاب
+│   ├── proguard-rules.pro                    # قواعد R8/ProGuard (از جمله نگه‌داشت سازنده‌های WorkManager)
+│   ├── .gitignore
 │   └── src/
 │       ├── main/
-│       │   ├── AndroidManifest.xml           # مجوزها (SMS, Notif, Network, Boot)، سرویس‌ها و رسیورها
-│       │   │
+│       │   ├── AndroidManifest.xml           # مجوزها، SmsReceiver، BootReceiver، سرویس فورگراند، Notification Listener، PackageInstaller
 │       │   ├── java/com/example/
-│       │   │   ├── MainActivity.kt           # اکتیویتی اصلی هاست‌کننده کامپوز، هدر رسمی Forward BarPro
-│       │   │   ├── SmsForwarderApp.kt        # کلاس Application، کانال‌های اعلان و راه‌اندازی اولیه
-│       │   │   │
-│       │   │   ├── crypto/                   # ماژول امنیت و رمزنگاری
-│       │   │   │   ├── AesEncryptionUtils.kt # ابزارهای رمزنگاری متقارن AES-256-GCM
-│       │   │   │   ├── CryptoEngine.kt       # موتور رمزنگاری داده‌ها
-│       │   │   │   └── SecureStorageManager.kt # ذخیره امن در Android KeyStore
-│       │   │   │
-│       │   │   ├── data/                     # لایه داده و پایگاه داده محلی (Room)
+│       │   │   ├── MainActivity.kt           # ناوبری Compose، انتخاب صفحه بر اساس APP_ROLE، دیالوگ‌ها
+│       │   │   ├── SmsForwarderApp.kt         # Application، کانال‌های اعلان، راه‌اندازی اولیه
+│       │   │   ├── crypto/
+│       │   │   │   ├── AesEncryptionUtils.kt # AES-256-GCM، PBKDF2 با cache
+│       │   │   │   ├── CryptoEngine.kt
+│       │   │   │   └── SecureStorageManager.kt # EncryptedSharedPreferences/Keystore، بازیابی/ذخیرهٔ رکوردها
+│       │   │   ├── data/
 │       │   │   │   ├── local/
-│       │   │   │   │   ├── AppDatabase.kt    # دیتابیس روم و جداول تنظیمی
-│       │   │   │   │   ├── ForwardConfigDao.kt # دسترسی به ردیف یکتای ForwardConfig
-│       │   │   │   │   └── ForwardLogDao.kt  # مدیریت تاریخچه پیام‌ها و کوئری صف آفلاین
+│       │   │   │   │   ├── AppDatabase.kt   # Room version 11 + مهاجرت‌های 6→11
+│       │   │   │   │   ├── FilterRuleDao.kt
+│       │   │   │   │   ├── ForwardConfigDao.kt
+│       │   │   │   │   └── ForwardLogDao.kt
 │       │   │   │   ├── model/
-│       │   │   │   │   ├── ForwardConfig.kt  # مدل کانفیگ (آدرس بارپرو، توکن، شناسه راننده، تنظیمات پیش‌فرض)
-│       │   │   │   │   └── ForwardLog.kt     # مدل رکوردهای پیامک و وضعیت ارسال
+│       │   │   │   │   ├── FilterRule.kt
+│       │   │   │   │   ├── ForwardConfig.kt # پیش‌فرض endpoint HTTP مرکزی، timeout 15s، maxRetries 2، health interval 5m
+│       │   │   │   │   └── ForwardLog.kt    # وضعیت‌ها SUCCESS/FAILED/SKIPPED/PENDING/SMS_DISPATCHED/SMS_SENT/SMS_DELIVERED
 │       │   │   │   └── repository/
-│       │   │   │       └── SmsForwardRepository.kt # ریپازیتوری مرکزی مدیریت جریان‌های داده
-│       │   │   │
-│       │   │   ├── network/                  # لایه شبکه و ارتباط با سرور بارپرو
-│       │   │   │   ├── BarProContract.kt     # قرارداد رسمی بارپرو (اندپوینت، هدر توکن، اسکیو ساعت، اعتبارسنجی)
-│       │   │   │   └── SmsForwarderClient.kt # کلاینت OkHttp، ارسال پکت استاندارد بارپرو، پروب سلامت
-│       │   │   │
-│       │   │   ├── receiver/                 # برودکست رسیورهای سیستم‌عامل
-│       │   │   │   ├── BootReceiver.kt       # راه‌اندازی خودکار پس از روشن شدن گوشی راننده
-│       │   │   │   └── SmsReceiver.kt        # دریافت بلادرنگ پیامک‌ها از Telephony.SMS_RECEIVED با WakeLock
-│       │   │   │
-│       │   │   ├── service/                  # سرویس‌های پس‌زمینه و نوتیفیکیشن
-│       │   │   │   ├── PermissionNotifier.kt # نوتیفیکیشن هشدار فوری در صورت لغو هر مجوز الزامی
-│       │   │   │   ├── SmsForwarderService.kt# سرویس فورگراند با اعلان دائم جهت تضمین عدم بسته شدن
-│       │   │   │   ├── SmsNotificationListener.kt # رسیور کمکی از طریق اعلان در اندروید ۱۱+
-│       │   │   │   └── SmsSyncWorker.kt      # ورکر WorkManager برای صف‌بندی و ارسال پس از اتصال مجدد شبکه
-│       │   │   │
-│       │   │   ├── ui/                       # رابط کاربری اختصاصی راننده (Material 3)
-│       │   │   │   ├── screens/
-│       │   │   │   │   ├── DashboardScreen.kt # داشبورد راننده: سوییچ بزرگ، لوگوی رسمی، ۳ آمار تمیز
-│       │   │   │   │   ├── PermissionManagerScreen.kt # چک‌لیست هوشمند مجوزها با تیک سبز و مخفی‌سازی
-│       │   │   │   │   └── ServerConfigScreen.kt      # تنظیمات امن و بنر حفظ حریم خصوصی
-│       │   │   │   ├── theme/
-│       │   │   │   │   └── Color.kt          # پالت رنگی رسمی وب‌اپ بارپرو (Slate-950, Cyan-500, Emerald-500)
-│       │   │   │   └── viewmodel/
-│       │   │   │       └── MainViewModel.kt  # مدیریت وضعیت داشبورد، مجوزها و ارسال‌ها
-│       │   │   │
+│       │   │   │       └── SmsForwardRepository.kt # دریافت، outbox Room، HTTP/GSM، heartbeat gate، lock، رمزنگاری
+│       │   │   ├── enrollment/
+│       │   │   │   ├── BootstrapClient.kt    # challenge/prove/poll/hub-enroll، Retry-After، علت 403
+│       │   │   │   ├── BootstrapCoordinator.kt # چالش ماندگار، poll 60 باره، چرخش سیم 20s
+│       │   │   │   ├── BootstrapSms.kt / BootstrapSmsDispatch.kt # BPA1#nonce، انتخاب سیم، 90s، MAX_ATTEMPTS=5
+│       │   │   │   ├── DeviceBootstrapKey.kt # RSA 2048 در AndroidKeyStore، AES-GCM، deviceId هاب
+│       │   │   │   ├── DriverActivationRuntime.kt / DriverActivationStage.kt # صاحب فعال‌سازی، مراحل/retry
+│       │   │   │   ├── DriverBootstrapWorker.kt # KEEP برای بازیابی، REPLACE برای بازتلاش صریح
+│       │   │   │   ├── EnrollmentClient.kt / EnrollmentManager.kt / EnrollmentContract.kt
+│       │   │   │   ├── EnrollmentIntentRouter.kt
+│       │   │   │   ├── HubBootstrapWorker.kt # اثبات inline، debounce، initialDelay=5s، KEEP
+│       │   │   │   ├── HubInstallContract.kt / HubInstallManager.kt / HubInstallRuntime.kt / HubInstallWorker.kt
+│       │   │   ├── network/
+│       │   │   │   ├── BarProContract.kt     # مسیرها، هدرها، TTL 300s، skew 30s، configurationError
+│       │   │   │   ├── CellularEgress.kt     # انتخاب شبکهٔ NOT_VPN هنگام VPN
+│       │   │   │   ├── DeviceStatusHelper.kt
+│       │   │   │   ├── HubRequestAuth.kt     # امضای RSA درخواست‌های HUB1_
+│       │   │   │   ├── ManagedTransport.kt   # فقط HTTP 87.107.160.251:80؛ HTTPS دیگران
+│       │   │   │   ├── ServerClock.kt         # کالیبراسیون از هدر Date در SharedPreferences
+│       │   │   │   ├── ServerHealthMonitor.kt # ping سلامت، interval 1..60، هشدار/بازیابی
+│       │   │   │   └── SmsForwarderClient.kt # payload، headers، duplicate، health، receipt، relay
+│       │   │   ├── otp/OtpExtractor.kt       # کد 5 رقمی برچسب‌دار + قالب 6 رقمی؛ 4/7 رد؛ gate فرستنده
+│       │   │   ├── receiver/
+│       │   │   │   ├── BootReceiver.kt       # BOOT_COMPLETED/QUICKBOOT/MY_PACKAGE_REPLACED
+│       │   │   │   └── SmsReceiver.kt        # BROADCAST_SMS، WakeLock 10s/15s، BPA1 inline، اعلان
+│       │   │   ├── service/
+│       │   │   │   ├── CleanupWorker.kt
+│       │   │   │   ├── HeartbeatAlarmManager.kt
+│       │   │   │   ├── HeartbeatAlarmReceiver.kt # WakeLock 25s
+│       │   │   │   ├── MaintenanceWorker.kt
+│       │   │   │   ├── PermissionNotifier.kt
+│       │   │   │   ├── ServerHealthNotifier.kt
+│       │   │   │   ├── SmsForwarderService.kt # foregroundServiceType remoteMessaging|dataSync
+│       │   │   │   ├── SmsNotificationListener.kt # رکورد SKIPPED، بدون مدرک سیم‌کارت
+│       │   │   │   ├── SmsResultReceiver.kt
+│       │   │   │   └── SmsSyncWorker.kt      # KEEP، تأخیر 0..45s، MAX_RETRIES=5
+│       │   │   ├── ui/
+│       │   │   │   ├── components/StatusBadge.kt
+│       │   │   │   ├── screens/              # DashboardScreen, LogsScreen, ManagedDriverScreen, OtpInquiryDialog, PermissionDialog,
+│       │   │   │   │                         # PermissionManagerScreen, RulesScreen, ServerConfigScreen, ServerGuideSheet, TestSmsDialog,
+│       │   │   │   │                         # BackgroundExecutionGuideSheet
+│       │   │   │   ├── theme/Color.kt, Theme.kt, Type.kt
+│       │   │   │   └── viewmodel/MainViewModel.kt
+│       │   │   ├── update/
+│       │   │   │   ├── AppUpdateManager.kt / InstallResultReceiver.kt / UpdateNotifier.kt / UpdateManifest.kt
+│       │   │   │   ├── RemoteConfig.kt / RemoteConfigClient.kt / SignedPayload.kt / UpdateStore.kt
 │       │   │   └── utils/
-│       │   │       ├── CarrierDetector.kt     # تشخیص اپراتور راننده + حل شماره‌های هاب و مسیر primary/failover
-│       │   │       ├── LogSanitizer.kt       # ماسک‌کردن شماره‌ها و کدهای محرمانه در لاگ‌ها
-│       │   │       ├── SmsFallbackEnvelope.kt # ساخت/تجزیه/بررسی پاکت امضاشده BP1# (مقایسه زمان‌ثابت)
-│       │   │       └── SmsParser.kt          # نرمال‌سازی ارقام فارسی و عربی و استخراج OTP
-│       │   │
-│       │   └── res/                          # منابع بصری، آیکون‌ها و رشته‌ها
-│       │       ├── drawable/
-│       │       │   ├── ic_barpro_logo.xml    # وکتور رسمی لوگوی بارپرو (کامیون و ۴ خط سرعت)
-│       │       │   ├── ic_barpro_full_logo.xml
-│       │       │   ├── ic_launcher_foreground.xml
-│       │       │   └── ic_launcher_background.xml
-│       │       ├── mipmap-*/                 # آیکون‌های لانچر و مدور WebP در تمامی چگالی‌ها
-│       │       ├── values/
-│       │       │   └── strings.xml           # عنوان رسمی: Forward BarPro
-│       │       └── values-fa/
-│       │           └── strings.xml           # عنوان رسمی فارسی: Forward BarPro
-│       │
-│       └── test/                             # آزمون‌های واحد (snapshot ۲۰۲۶-۱۰-۱۰: ۸۲ در هر فلور، ۱۶۴ کل)
-│           ├── BarProContractTest.kt         # آزمون‌های قرارداد وب‌هوک و هدرهای بارپرو
-│           ├── SmsParserTest.kt              # آزمون‌های استخراج OTP و ارقام فارسی
-│           ├── ExampleRobolectricTest.kt     # آزمون عنوان برنامه Forward BarPro و استخراج کد
-│           ├── OutboxPolicyTest.kt           # آزمون‌های صف آفلاین و دیتابیس
-│           ├── SignedPayloadTest.kt          # آزمون‌های پکت‌های امضاشده
-│           └── LogSanitizerTest.kt           # آزمون‌های عدم افشای کد و شماره در لاگ
+│       │   │       ├── CarrierDetector.kt / CarrierRoutingTable.kt
+│       │   │       ├── DriverSmsSubscription.kt
+│       │   │       ├── KeyedMutex.kt / LogSanitizer.kt / PermissionHelper.kt / SecurityUtils.kt / SignatureUtils.kt
+│       │   │       ├── SmsDispatch.kt / SmsFallbackEnvelope.kt / SmsParser.kt / SmsRelayHelper.kt
+│       │   └── res/
+│       │       ├── drawable/                  # ic_barpro_logo.xml, ic_barpro_full_logo.xml, ic_launcher_foreground.xml, ic_launcher_background.xml
+│       │       ├── mipmap-anydpi-v26/           # ic_launcher.xml, ic_launcher_round.xml
+│       │       ├── values/                     # strings.xml (app_name=Forward BarPro), colors.xml, themes.xml, font_certs.xml
+│       │       ├── values-fa/strings.xml
+│       │       └── xml/                        # backup_rules.xml, data_extraction_rules.xml, network_security_config.xml
+│       ├── driver/assets/
+│       │   ├── barpro-offline-config.signed
+│       │   └── barpro-offline-update.signed
+│       ├── hub/assets/
+│       │   ├── barpro-offline-config.signed
+│       │   └── barpro-offline-update.signed
+│       ├── debug/res/xml/network_security_config.xml # cleartext برای 87.107.160.251، localhost، 127.0.0.1، ::1 + CA سرور
+│       ├── test/                              # آزمون‌های JVM مشترک (Robolectric/Roborazzi)
+│       │   ├── java/com/example/              # 50+ کلاس آزمون مشترک از جمله BarProContractTest, SmsParserTest, DriverForwardingStrategyTest,
+│       │   │                                   # BootstrapCoordinatorTest, Phase1ActivationTest, BootstrapActivationSimTest, ... (شمارش فعلی از خروجی آزمون)
+│       │   └── resources/                     # bootstrap-server-grant*.json، hub-owned-loopback.p12، maintenance-overlay-*.signed، schema-v8/9.sql، screenshots/
+│       ├── testDriver/java/com/example/        # 8 کلاس آزمون مخصوص راننده (DriverActivationStageTest, DriverActivationViewModelTest, ...)
+│       ├── testHub/java/com/example/           # 7 کلاس آزمون مخصوص هاب (HubDirectForwardTest, HubBootstrapWorkerTest, PrivateHubRelayTest, ...)
+│       └── androidTest/java/com/example/       # 8 کلاس Instrumentation: DeployedForwarderE2ETest، EnrollmentIntentE2ETest،
+│                                               # NativeBootstrapCryptoTest، NativeRelaySafetyTest، NativeUpgradePolicyTest،
+│                                               # Phase25DriverReadinessE2ETest، ServerConfigE2ETest، ExampleInstrumentedTest
 │
-└── backend/                                  # ماژول بک‌اند پایتون و اتوماسیون (اختیاری جهت تست محلی)
-    ├── app/                                  # کدهای سرور FastAPI، Redis Vault و Playwright
-    └── tests/                                # تست‌های بک‌اند
+└── backend/                                  # بک‌اند محلی FastAPI + Redis Vault/Streams + اتوماسیون (جایگزین BarPro-main نیست)
+    ├── app/
+    │   ├── main.py                           # FastAPI، SecurityHeadersMiddleware، مدیریت خطا (429/HTTP/422)، GET /health
+    │   ├── api/v1/__init__.py                # mount روتر rpa زیر /api/v1/otp و /api/v1/rpa
+    │   ├── api/v1/endpoints/rpa.py            # /sms-forwarder (+ الیاس‌ها/شماره‌دار)، replay، 64KB، HEALTH_CHECK، /sms-gateway، RpaWebhookHandler
+    │   ├── schemas/rpa.py                     # OTP_LENGTHS=(5,6), is_valid_otp()، SmsForwarderRequest/CanonicalResponse/ErrorResponse، WaybillStatus/Outcome
+    │   ├── services/otp_vault.py              # نرمال‌سازی ارقام/شماره، استخراج OTP، امضای BP1، idempotency، ولت/stream/pubsub، sms_received_at
+    │   ├── core/config.py                     # SMS_FORWARDER_SECRET، TTL 180s، wait 90s، idempotency 120s، lock 120s، REDIS_URL، ENVIRONMENT
+    │   ├── core/redis.py                      # RedisManager حافظه‌ای: vault/channel/idempotency/correlation/lock keys، stream، wait_for_otp
+    │   ├── core/limiter.py                    # محدودیت 60/min بر اساس X-Driver-Id یا IP (slowapi یا fallback حافظه‌ای)
+    │   ├── core/logging.py                    # safe_log_otp_event، mask_phone (4+***+4)، redact secret/token/body
+    │   ├── automation/waybill_enhanced.py     # EnhancedWaybillManager، انتقال وضعیت، تزریق OTP در صفحه، مصرف اتمیک OTP
+    │   └── workers/
+    │       ├── arq_worker.py                   # worker پردازش stream با قفل راننده (mock page در نبود وابستگی)
+    │       └── waybill_worker.py               # worker تکمیل/صدور بارنامه
+    └── tests/                                  # 5 فایل، 131 تابع آزمون (روی این مک به دلیل نبود fastapi/pydantic اجرا نمی‌شود)
+        ├── test_foundational_otp.py
+        ├── test_inbound_sms_relay_and_shortcodes.py
+        ├── test_otp_pipeline.py
+        ├── test_sms_forwarder_api.py
+        └── test_staff_verification.py
 ```
+
+## یادداشت‌های ساختار
+
+- **دو فلور فقط در امضای Gradle/دارایی‌ها تفاوت دارند**؛ سورس مشترک `app/src/main` است. تنها پوشه‌های مخصوص فلور `app/src/driver/assets` و `app/src/hub/assets` و پوشه‌های آزمون `testDriver`/`testHub` هستند.
+- **APKهای توزیع‌شده** توسط تسک `copy< Variant >DistributionApk` در `app/build.gradle.kts` در `app/build/outputs/distribution/` ساخته می‌شوند؛ نام‌ها `Forward-BarPro-Driver-<variant>.apk` و `Forward-BarPro-Hub-<variant>.apk` هستند. تحویل محلی 2.5.1 در پوشهٔ `app/build/outputs/distribution/Forward-BarPro-2.5.1/` نگه داشته شده است.
+- **بیلد خصوصی هاب** فقط با فایل پروفایل بیرونی و `--no-build-cache` asset `assets/barpro_hub_install.json` را تولید می‌کند؛ بیلدهای عمومی هیچ asset خصوصی ندارند.
+- **آمار snapshot ۲۰۲۶-۱۲-۱۹:** Driver ۴۴۸ آزمون (۲ skip)، Hub ۳۸۰ آزمون (۷ skip)، جمع ۸۲۸ مورد؛ Lint دیباگ ۰ خطا. تعداد آزمون‌ها را از خروجی همان اجرا گزارش کنید.

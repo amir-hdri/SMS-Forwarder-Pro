@@ -1,3 +1,6 @@
+> **سند تاریخی (snapshot 2026-11-02، نسخهٔ 2.1.2/code5):** نسخه/کد checked-in فعلی 2.5.1 (کد 20) است و قرارداد فعلی در [ACTIVATION_ENROLLMENT.md](ACTIVATION_ENROLLMENT.md) آمده است. جملهٔ «checked-in version remains 2.1.2/code5» و رفتار وقت snapshot همان تاریخ‌اند؛ اکنون `READ_PHONE_NUMBERS` نیز درخواست می‌شود و آدرس مرکزی HTTP 80 است.
+
+
 # Hub credential prevention — 2026-11-02
 
 Source base: `6a6cc6b811c7dccb08a9dcd4d6f43e014e852bb8` (`origin/main`, fetched before isolation).

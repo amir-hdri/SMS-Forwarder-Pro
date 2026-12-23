@@ -15,6 +15,8 @@
 
 ## APKهای امضاشدهٔ محلی (قابل نصب به‌صورت Update روی ۲٫۵)
 
+مراحل نصب در [INSTALL_2_5_1.fa.md](INSTALL_2_5_1.fa.md) آمده است.
+
 پوشه: `app/build/outputs/distribution/Forward-BarPro-2.5.1/` (ساخته‌شده با `-PBARPRO_VERSION_CODE=20 -PBARPRO_VERSION_NAME=2.5.1` از `5569b2b`؛ فایل `gradle.properties` نیز به `2.5.1` / `20` به‌روز شد).
 
 | نقش | فایل | پکیج / نسخه | SHA-256 |
@@ -26,6 +28,14 @@
 - `apksigner`: هر دو APK با Scheme v2 و گواهی ناوگان (`e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`) تأیید شدند؛ غیرقابل‌دیباگ و فاقد `assets/barpro_hub_install.json`.
 - بررسی DEX در هر دو فایل: وجود `http://87.107.160.251/api/v1/otp/sms-forwarder`، شماره‌های هاب `09966567754` و `09047119812`، `X-BarPro-Bootstrap-Reason` و `sim_origin_mismatch`؛ نبود `https://87.107.160.251`.
 - تست‌ها (بر اساس بازبینی سورس `5569b2b` در `BarPro-main/docs/audits/2026-12-18/phase1-forwarder-release/SOURCE_REVIEW.fa.md`): مجموعهٔ کامل Driver ۴۴۸ تست (۲ skip) و Hub ۳۸۰ تست (۷ skip) سبز، lint هر دو variant سبز؛ اجرای اجباری `--rerun-tasks` روی کلاس‌های فاز ۱: Driver ۷۰ تست و Hub ۳۰ تست با ۰ شکست.
+
+## راستی‌آزمایی مستقل مستندات و ساخت — ۲۰۲۶-۱۲-۱۹
+
+- **آزمون‌های JVM (اجرای تازه این درخت):** Driver ۴۴۸ مورد (۴۴۶ پاس، ۲ skip) و Hub ۳۸۰ مورد (۳۷۳ پاس، ۷ skip)؛ جمع ۸۲۸ مورد، ۸۱۹ پاس، ۹ skip، ۰ شکست/خطا (`./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest`).
+- **Lint:** `lintDriverDebug` و `lintHubDebug` هر دو موفق با `0 errors` (۹۸ و ۹۹ هشدار).
+- **APK:** `apksigner` Scheme v2 با همان امضاکننده، `aapt2 dump badging` با `versionCode=20`، نام‌های `2.5.1-driver`/`2.5.1-hub`، `minSdk=24` و `targetSdk=36` را تأیید کرد؛ SHA-256 هر دو فایل با جدول بالا برابر است و DEX شامل آدرس HTTP مرکزی، شماره‌های هاب، `X-BarPro-Bootstrap-Reason` و `sim_origin_mismatch` و فاقد `https://87.107.160.251` است.
+- **GitHub:** در ۲۰۲۶-۱۲-۱۹، `gh release list` همچنان `v2.1.15` (کد ۱۸) را به‌عنوان Latest نشان داد و تنها tag محلی/راه دور `v2.1.15` است؛ 2.5.1 روی GitHub منتشر نشده است.
+- **مستندات:** `README.md`، `ARCHITECTURE.md`، `API_DOCUMENTATION.md`، `USER_GUIDE.md`، `PRIVACY_POLICY.md`، `PROJECT_STRUCTURE.md`، `ACTIVATION_ENROLLMENT.md`، `AGENTS.md` و همین گزارش با سورس `5569b2b` تطبیق داده و اصلاح شدند؛ سندهای تاریخ‌دار به‌عنوان snapshot برچسب خوردند.
 
 ## مرز باقی‌مانده
 

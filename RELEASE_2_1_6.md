@@ -1,3 +1,6 @@
+> **سند تاریخی (انتشار عمومی 2.1.6، کد 9):** سورس فعلی 2.5.1 (کد 20) است و آخرین انتشار عمومی GitHub v2.1.15 (کد 18). ادعای «کمتر از ۱ ثانیه» و اعداد این سند snapshot همان تاریخ‌اند، نه شاهد فعلی.
+
+
 # Forward BarPro 2.1.6 Release Verification — 2026-11-15
 
 Version 2.1.6/code9 delivers a fundamental, evidence-backed overhaul of the Driver application activation pipeline and Hub terminal configuration, resolving carrier-bound bootstrap deadlocks, UI auto-trigger lockouts, and WorkManager task stalls.

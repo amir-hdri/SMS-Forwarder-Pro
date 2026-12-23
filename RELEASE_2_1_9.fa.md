@@ -1,3 +1,6 @@
+> **سند تاریخی (انتشار عمومی 2.1.9، کد 12):** سورس فعلی 2.5.1 (کد 20) است و آخرین انتشار عمومی GitHub v2.1.15 (کد 18). فایل‌های `releases/v2.1.9/` و tag قدیمی اکنون در مخزن/GitHub نیستند؛ لینک‌های محلی زیر فقط ارجاع تاریخی‌اند.
+
+
 # هدف اصلاحات فورواردر ۲.۱.۹ — پذیرش نهایی ۲۱ نوامبر ۲۰۲۶
 
 این نسخه ورود شماره و نام را حفظ می‌کند و از تأیید هویت راننده و تنظیمات همان دستگاه برای فعال‌سازی استفاده می‌کند. یک پاسخ دیررس نمی‌تواند درخواست لغوشده یا پروفایل رانندهٔ دیگر را فعال کند. بازیابی پروفایل یا grant ذخیره‌شده با اعتبارنامهٔ خودش بررسی می‌شود؛ خرابی موقت شبکه پروفایل را پاک نمی‌کند. توقف، رضایت و کلید دستگاه محفوظ‌اند.
@@ -37,9 +40,9 @@ backend جداگانه در اجرای تازهٔ نهایی ۱۹۴ آزمون �
 
 ## انتشار و استقرار خوانده‌شده — ۲۱ نوامبر ۲۰۲۶
 
-[v2.1.9](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.9) در23:20:46UTC۲۰نوامبر/02:50:46تهران۲۱نوامبر منتشر و23:29:43UTC خوانده شد. ده دارایی ازفهرست صریح عمومی؛بیستGET واقعیtag/latest همگی200/بایت دقیق،هشتسندامضاشده/چهارtampernegative. update اختیاری/minimum0. tag ثابت به26e0800d289e4684b2a6dca6e8a2ddf264926999 متصل است؛commit مستندات ورودیAPK راعوض نمی‌کند. [رسید انتشار](releases/v2.1.9/PUBLICATION.json) و[metadataدقیق](releases/v2.1.9/VERIFICATION.json) نسخهٔ منتشرشده را ثبت می‌کنند.
+[v2.1.9](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.9) در23:20:46UTC۲۰نوامبر/02:50:46تهران۲۱نوامبر منتشر و23:29:43UTC خوانده شد. ده دارایی ازفهرست صریح عمومی؛بیستGET واقعیtag/latest همگی200/بایت دقیق،هشتسندامضاشده/چهارtampernegative. update اختیاری/minimum0. tag ثابت به26e0800d289e4684b2a6dca6e8a2ddf264926999 متصل است؛commit مستندات ورودیAPK راعوض نمی‌کند. `PUBLICATION.json` و `VERIFICATION.json` (دارایی‌های انتشار GitHub در آن تاریخ؛ پوشهٔ `releases/v2.1.9/` اکنون در مخزن نیست) نسخهٔ منتشرشده را ثبت می‌کردند.
 
-۲۰۳ مجموعهٔ پایهٔsource/test/resources/Gradle wrapper است؛R8 درapp/proguard-rules.pro باSHA256 a8ac73ecc852db033125ad2d7ba2b37c5b2951132d22e2ec1c5de98208a39282 مستقل باcommit وکپی ساخت عمومی/خصوصی برابر است. signer/toolchain/profile خصوصی ورودی خارجی جدا دارند. [مکمل دامنهٔ ساخت](releases/v2.1.9/BUILD_INPUT_SUPPLEMENT.json) تصحیح را ثبت می‌کند؛metadata عمومی ثابت عوض نشده‌اند.
+۲۰۳ مجموعهٔ پایهٔsource/test/resources/Gradle wrapper است؛R8 درapp/proguard-rules.pro باSHA256 a8ac73ecc852db033125ad2d7ba2b37c5b2951132d22e2ec1c5de98208a39282 مستقل باcommit وکپی ساخت عمومی/خصوصی برابر است. signer/toolchain/profile خصوصی ورودی خارجی جدا دارند. `BUILD_INPUT_SUPPLEMENT.json` (دارایی انتشار GitHub در آن تاریخ؛ اکنون در مخزن نیست) تصحیح را ثبت می‌کند؛metadata عمومی ثابت عوض نشده‌اند.
 
 BarPro روی8نقش/4میزبان باruntimecb92c171،486فایل/6pin هرنقش/fullConfig/HostConfig تأیید؛24منفی اختیارمشترک/قدیمی/ناشناس401 وforwarderHTTPS/CAدقیقAndroid بررسی شدند. backend مستقل این مخزن adapter جداست. Hubخصوصی باfilename دقیق Forward-BarPro-Hub-Private-2.1.9.apk ساخته/signature/package/code12/nondebuggable تأیید و خارجGit حفظ شد؛قابلیت هنوزredeem نشده و گوشی نصب نشده است.
 

@@ -1,3 +1,6 @@
+> **سند تاریخی (نسخهٔ عمومی 2.1.8، کد 11):** برای نسخهٔ جاری محلی 2.5.1 از [INSTALL_2_5_1.fa.md](INSTALL_2_5_1.fa.md) استفاده کنید. tag/دارایی‌های 2.1.8 دیگر در GitHub باقی نمانده‌اند؛ این سند snapshot تاریخی است.
+
+
 # نصب فورواردر بارپرو ۲.۱.۸
 
 فایل **Forward-BarPro-Driver-2.1.8.apk** برای گوشی راننده و فایل **Forward-BarPro-Hub-2.1.8.apk** برای گوشی هاب است. [صفحهٔ دریافت نسخه](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.8).

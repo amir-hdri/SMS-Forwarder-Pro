@@ -1,3 +1,9 @@
+> **وضعیت پس از audit — بازبینی 2026-12-19 (سورس 2.5.1، کامیت `5569b2b`):**
+> - **رفع‌شده:** بند ۴-۱ (کد ۵ رقمی): `OtpExtractor` اکنون کد ۵ رقمی دارای برچسب/کلیدواژهٔ OTP را استخراج می‌کند و قالب‌های قدیمی ۶ رقمی حفظ شده‌اند؛ `SmsParserTest`/`DriverForwardingStrategyTest` این رفتار را پوشش می‌دهند. `SmsFallbackEnvelope.parse` هنوز ساختار ۴ تا ۸ رقمی را می‌پذیرد ولی مولد اپ فقط ۵/۶ رقمی، `TEST` و `HEALTH_CHECK` می‌سازد و سرور ۵/۶ را می‌پذیرد.
+> - **هنوز باز در بک‌اند محلی:** بند ۴-۲: بک‌اند محلی `X-OTP-Hub-Signature` را بررسی نمی‌کند؛ توکن `HUB1_...` فقط با سرور تولیدی `BarPro-main` یا تطبیق تصادفی با secret پذیرفته می‌شود و `/sms-gateway` مسیر شماره‌دار ندارد (اپ Hub اکنون درخواست‌های `HUB1_...` را امضا می‌کند و OTP مستقیم را به `/sms-forwarder` می‌فرستد). بند ۴-۳: probe رله‌شده از هاب در `/sms-gateway` این بک‌اند عمداً `503` می‌دهد. بند ۴-۴: `checkSmsProbeReceipt`/`SMS_PROBE_STATUS` و `checkOtpReceipt`/`OTP_RECEIPT_STATUS` در اپ پیاده‌سازی شده‌اند ولی در بک‌اند محلی مسیر ندارند. بند ۴-۵: `RpaWebhookHandler.handle_sms_forwarder` هنوز `received_at` را به `process_and_store_otp` نمی‌دهد. `LogSanitizer` هنوز الگوی `\d{4,8}` دارد و `SmsNotificationListener` رکورد آن با `simSlot = "Notification Listener"` اکنون `SKIPPED` ثبت می‌شود (مدرک سیم‌کارت نیست).
+> - **سند زیر snapshot تاریخ ۲۰۲۶-۱۲-۰۶ است؛** اعداد و ادعاهای آن دربارهٔ کد ۵ رقمی/موارد باز باید با این یادداشت خوانده شود.
+
+
 # بررسی عمیق مسیر دریافت و ارسال OTP — SMS-Forwarder-Pro
 
 تاریخ بررسی: ۲۰۲۶-۱۲-۰۶ · دامنه: از `SmsReceiver` روی گوشی تا `wait_for_otp` و تزریق در پورتال UTCMS.

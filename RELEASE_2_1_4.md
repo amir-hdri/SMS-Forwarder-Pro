@@ -1,3 +1,6 @@
+> **سند تاریخی (انتشار عمومی 2.1.4، کد 7):** سورس فعلی 2.5.1 (کد 20) است و آخرین انتشار عمومی GitHub v2.1.15 (کد 18). لینک‌های قدیمی GitHub ممکن است حذف شده باشند؛ این سند snapshot همان تاریخ است.
+
+
 # Forward BarPro 2.1.4 release receipt — 2026-11-03
 
 Version **2.1.4**, versionCode **7**, was published at [GitHub release v2.1.4](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.4). The reviewed application source is `49636e0612eab47325056b3b628a40ed96df792c`; merged commit `e77aae567fe2d12f318792e0ea103a77b39b7a50` has the same source tree. Later documentation commits do not rebuild these artifacts.

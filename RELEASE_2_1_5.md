@@ -1,3 +1,6 @@
+> **سند تاریخی (انتشار عمومی 2.1.5، کد 8):** سورس فعلی 2.5.1 (کد 20) است و آخرین انتشار عمومی GitHub v2.1.15 (کد 18). رفتار HTTPS، کانال‌های عمومی و اعداد این سند snapshot همان تاریخ‌اند.
+
+
 # Forward BarPro 2.1.5 verification — 2026-11-11
 
 Version 2.1.5/code8 fixes update recovery and truthful operational display for both Hub and Driver. Final local native and TLS receipts are complete. The public release was published on 2026-11-11 at 16:27:39UTC and independently downloaded and verified at 16:31:21UTC.

@@ -8,7 +8,8 @@
 - Debounce duplicate `BPA1` activation broadcasts (`BootstrapProofDebounce`) and delay unique Hub work (`initialDelay=5s`, `ExistingWorkPolicy.KEEP`) to coalesce SMS redeliveries without burning proof budget.
 - Record only successful pings in `DriverHeartbeatGate` (failures no longer suppress the next attempt for 30s) and add bounded immediate post-activation retry (max 3 attempts, propagating `CancellationException`).
 - Align Persian/Arabic name normalization (`EnrollmentContract.normalizedName`) with BarPro `_driver_identity_signature` (`ي/ى→ی`, `ك→ک`, `آ/أ/إ/ٱ→ا`, `ة→ه`, ZWNJ, diacritics, whitespace collapse).
-- Signed local APKs from commit `5569b2b` (retained signer `e8a9dec1…868549f5`, non-debuggable, no private Hub asset): Driver `fed86341e2493547ebca4246a502823351a7695e1b7d5e311295d1327cc3c8cb`, Hub `295d9f30edcb7a8c76d9eb2390c49a487222274929f8efb65e795c55a65ddc75`. See [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md).
+- Signed local APKs from commit `5569b2b` (retained signer `e8a9dec1…868549f5`, non-debuggable, no private Hub asset): Driver `fed86341e2493547ebca4246a502823351a7695e1b7d5e311295d1327cc3c8cb`, Hub `295d9f30edcb7a8c76d9eb2390c49a487222274929f8efb65e795c55a65ddc75`. See [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) and [INSTALL_2_5_1.fa.md](INSTALL_2_5_1.fa.md).
+- Audit docs against `5569b2b` on 2026-12-19: match current source in `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `USER_GUIDE.md`, `PROJECT_STRUCTURE.md`, `PRIVACY_POLICY.md`, `ACTIVATION_ENROLLMENT.md` and `AGENTS.md`; mark dated release/audit docs as historical snapshots. Re-ran JVM tests (Driver 448 / 2 skipped, Hub 380 / 7 skipped, 0 failures) and debug lint (0 errors); re-verified APK hashes/signer/version/DEX. GitHub latest release remains `v2.1.15` (code 18); `backend/tests` still not runnable on this Mac (no `fastapi`/`pydantic`) and handset/field validation remains open.
 
 ## 2.5 — 2026-12-09 (local delivery, versionCode 19)
 
@@ -61,7 +62,7 @@
 - Public APKs exclude shared-root authority and private installer assets; retained signer and nondebuggable code12 packages are verified.
 - Recorded acceptance:612 JVM passes/three optional skips, four lint variants with zero errors/82 warnings each, and194 standalone-backend controls (159native +35independent). That adapter is not BarPro production.
 - Publish immutable [v2.1.9](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.9) at26e0800d: ten assets, 20 exact-byte HTTP200 tag/latest reads, eight signed documents and four tamper negatives. Optional update/minimum0 and retained channel keys remain.
-- Clarify203 as the frozen base/test input set, with R8 separately bound in [BUILD_INPUT_SUPPLEMENT.json](releases/v2.1.9/BUILD_INPUT_SUPPLEMENT.json). Immutable assets/tag are unchanged.
+- Clarify203 as the frozen base/test input set, with R8 separately bound in `BUILD_INPUT_SUPPLEMENT.json` (a historical GitHub release asset; `releases/v2.1.9/` is no longer in the repo). Immutable assets/tag are unchanged.
 - Build and privately retain the one-use Hub after cutover; correct its filename in [installation steps](INSTALL_2_1_9.fa.md). It is unredeemed/uninstalled; handset/SMS/new issuance remain unverified. [Measured limits](RELEASE_2_1_9.fa.md).
 
 ## 2.1.8 — 2026-11-16

@@ -1,3 +1,6 @@
+> **سند تاریخی (snapshot نامزد 2.1.4، 2026-11-03):** قرارداد فعلی فعال‌سازی در [ACTIVATION_ENROLLMENT.md](ACTIVATION_ENROLLMENT.md) آمده است (2.5.1، کد 20). این سند snapshot همان تاریخ است؛ جملهٔ «API30+ به READ_PHONE_NUMBERS نیاز دارد ولی برنامه آن را درخواست نمی‌کند» از 2.5.1 به بعد دیگر درست نیست (مانیفست اکنون `READ_PHONE_NUMBERS` را اعلام و برای Driver درخواست می‌کند) و مسیر HTTP مرکزی 2.5 جای توصیف HTTPS قدیمی را گرفته است.
+
+
 # Automatic activation candidate 2.1.4 — 2026-11-03
 
 This source implements the approved no-typed-phone Driver flow. It does not establish installation, real modem transmission, genuine carrier receipt, live activation or OTP delivery on either handset.
