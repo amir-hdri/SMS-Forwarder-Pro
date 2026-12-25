@@ -61,7 +61,7 @@ SMS-Forwarder-Pro/
 │   │   ├── Forward-BarPro-Hub-2.5.2.apk
 │   │   ├── INSTALL.fa.md
 │   │   ├── SHA256SUMS
-│   │   ├── SOURCE_INPUTS.json                # 216 ورودی ثابت سورس کامیت ceafb22
+│   │   ├── SOURCE_INPUTS.json                # 216 ورودی ثابت سورس کامیت 89f8cb2
 │   │   └── VERIFICATION.json                 # آزمون‌ها/lint/APKهای همان انتشار
 │   └── v2.1.15/                              # انتشار عمومی پیشین (تاریخی)؛ tag روی ae2fbfa
 │       ├── barpro-driver.config.signed

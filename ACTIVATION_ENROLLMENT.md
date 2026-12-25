@@ -1,6 +1,6 @@
 # Driver activation from BarPro
 
-**Current source: 2.5.2 (code 21, 2026-12-25), commit `ceafb22`.** This file describes the activation and enrollment behavior implemented in this Android repository and the BarPro-main wire contract it talks to. The local `backend/` in this repository does **not** implement `bootstrap/*`, `enroll`, `resolve-driver` or `hub-enroll`; those endpoints live in `BarPro-main`.
+**Current source: 2.5.2 (code 21, 2026-12-25), commit `89f8cb2`.** This file describes the activation and enrollment behavior implemented in this Android repository and the BarPro-main wire contract it talks to. The local `backend/` in this repository does **not** implement `bootstrap/*`, `enroll`, `resolve-driver` or `hub-enroll`; those endpoints live in `BarPro-main`.
 
 **Latest public GitHub release is v2.5.2 (code 21); v2.1.15 (code 18) is superseded.** See [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) and [INSTALL_2_5_2.fa.md](INSTALL_2_5_2.fa.md). The 2.5 transport is Central HTTP on port 80 (`http://87.107.160.251`); the HTTPS/GSM-only behavior in the dated sections at the bottom is historical.
 

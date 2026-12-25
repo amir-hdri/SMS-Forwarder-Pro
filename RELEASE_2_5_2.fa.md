@@ -46,7 +46,7 @@
 - **Lint دیباگ:** `./gradlew --offline lintDriverDebug lintHubDebug` → `driverDebug`: **۰ خطا / ۹۸ هشدار**، `hubDebug`: **۰ خطا / ۹۹ هشدار** (BUILD SUCCESSFUL).
 - **راستی‌آزمایی APKها:** `apksigner verify --print-certs` امضای Scheme v2 با گواهی `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5` و `aapt2 dump badging` نسخه‌های `21` (`2.5.2-driver` / `2.5.2-hub`)، `minSdk=24` و `targetSdk=36` را تأیید کردند؛ هر دو non-debuggable و بدون `assets/barpro_hub_install.json` هستند.
 - **بررسی DEX (هر دو APK):** وجود `http://87.107.160.251/api/v1/otp/sms-forwarder`، شماره‌های هاب `09966567754` و `09047119812`، `X-BarPro-Bootstrap-Reason`، `sim_origin_mismatch` و `OverwritingInputMerger`؛ نبود `https://87.107.160.251`.
-- **ورودی‌های ساخت:** `releases/v2.5.2/SOURCE_INPUTS.json` شامل **۲۱۶** فایل سورس/ساخت کامیت `ceafb22` (بدون تغییر پس از build) و `releases/v2.5.2/VERIFICATION.json` با خلاصهٔ شواهد است. `SHA256SUMS` همهٔ ۵ دارایی این پوشه را پوشش می‌دهد.
+- **ورودی‌های ساخت:** `releases/v2.5.2/SOURCE_INPUTS.json` شامل **۲۱۶** فایل سورس/ساخت کامیت `89f8cb2` (بدون تغییر پس از build) و `releases/v2.5.2/VERIFICATION.json` با خلاصهٔ شواهد است. `SHA256SUMS` همهٔ ۵ دارایی این پوشه را پوشش می‌دهد.
 
 ## وضعیت سرورها و مسیر توزیع
 
