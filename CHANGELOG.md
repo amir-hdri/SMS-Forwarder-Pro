@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.3 — 2026-12-26 (versionCode 22)
+
+- Restore Driver SMS `HEALTH_CHECK` liveness fallback (`SmsForwardRepository.pingDriverHealth`) when HTTP health ping fails at transport level (`httpStatusCode == null`, e.g., mobile data off), sending a signed `HEALTH_CHECK` SMS envelope to the Hub via `SmsRelayHelper`.
+- Throttle offline SMS liveness fallback to **once per 24 hours** (`DRIVER_SMS_LIVENESS_MIN_INTERVAL_MS = 24 * 60 * 60_000L`) to minimize SMS cost, paired with BarPro server's 24-hour SMS presence window (`FORWARDER_SMS_HEARTBEAT_STALE_SECONDS=86400`). HTTP responses (2xx or 4xx/5xx) never send an SMS; legacy `HEARTBEAT` outbox rows remain skipped.
+- Add unit tests covering transport-failure fallback, 23h throttle vs 24h+ allowance, HTTP 2xx no-SMS, and HTTP 503 no-SMS in `DriverHeartbeatAndProbeReliabilityTest` and `DriverForwardingStrategyTest`.
+
 ## 2.5.2 — 2026-12-25 (versionCode 21, public GitHub release `v2.5.2`)
 
 - Fix repeated disconnect-alert double counting and restarting periodic health monitor (`ServerHealthMonitor` / `SmsForwarderService`): serialize state with `stateLock`/`periodicLock`, debounce back-to-back failures for the same profile within 30s into one outage incident (while continuous failures spaced ≥30s still reach threshold and alert), fire the disconnected notification once per active incident, and add `restartIfActive` (set to `false` in `SmsForwarderService`) so repeated `startService` calls do not cancel/relaunch the monitor and burst duplicate immediate heartbeats.

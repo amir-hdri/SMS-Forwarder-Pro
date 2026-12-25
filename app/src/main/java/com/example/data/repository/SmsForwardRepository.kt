@@ -339,8 +339,8 @@ class SmsForwardRepository(
     /**
      * Signed GSM liveness for when HTTP heartbeat is transport-dead. The hub
      * relays HEALTH_CHECK envelopes to the server gateway, which records
-     * sms_health_check presence; throttled well inside the server stale
-     * window so an offline driver costs at most one SMS per interval.
+     * sms_health_check presence (valid for 24h on the server); throttled to
+     * once per 24h so an offline driver spends at most one SMS per day.
      */
     private suspend fun sendDriverSmsLiveness(
         context: Context,
@@ -1461,8 +1461,9 @@ class SmsForwardRepository(
         internal const val DEFAULT_SMS_PROBE_POLL_DELAY_MS = 3_000L
         internal const val DEFAULT_SMS_PROBE_MAX_POLLS = 25
         internal const val DEFAULT_SMS_PROBE_TIMEOUT_MS = 75_000L
-        // Server forwarder presence goes stale after 1200s; stay well inside it.
-        internal const val DRIVER_SMS_LIVENESS_MIN_INTERVAL_MS = 10 * 60_000L
+        // Server sms_health_check presence stays valid for 24h (FORWARDER_SMS_HEARTBEAT_STALE_SECONDS);
+        // cap offline GSM liveness to at most one SMS per 24 hours.
+        internal const val DRIVER_SMS_LIVENESS_MIN_INTERVAL_MS = 24 * 60 * 60_000L
         private val ingestionMutex = Mutex()
         private val transmissionMutex = Mutex()
 

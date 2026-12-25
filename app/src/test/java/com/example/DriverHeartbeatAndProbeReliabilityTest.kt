@@ -307,7 +307,52 @@ class DriverHeartbeatAndProbeReliabilityTest {
         shadowOf(modem()).clearLastSentTextMessageParams()
         repository.performHeartbeatAndCommandPoll()
         assertNull(
-            "A second SMS liveness within the throttle window must not consume GSM credit again",
+            "A second SMS liveness within the 24h window must not consume GSM credit again",
+            shadowOf(modem()).lastSentTextMessageParams
+        )
+
+        // Still throttled 23 hours after the first dispatch (daily cap = 1 SMS / 24h).
+        val prefs = context.getSharedPreferences("barpro_driver_health", android.content.Context.MODE_PRIVATE)
+        val now = com.example.network.ServerClock.calibratedNow(context)
+        prefs.edit().putLong("last_modem_dispatch_ms", now - 23 * 60 * 60_000L).commit()
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        repository.performHeartbeatAndCommandPoll()
+        assertNull(
+            "SMS liveness must stay throttled 23 hours after previous dispatch",
+            shadowOf(modem()).lastSentTextMessageParams
+        )
+
+        // Allowed again once the 24-hour window elapses.
+        prefs.edit().putLong("last_modem_dispatch_ms", now - 24 * 60 * 60_000L - 1_000L).commit()
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        repository.performHeartbeatAndCommandPoll()
+        assertNotNull(
+            "SMS liveness must be sent again after 24 hours have elapsed",
+            shadowOf(modem()).lastSentTextMessageParams
+        )
+    }
+
+    @Test
+    fun driverHeartbeatDoesNotSendSmsWhenHttpReturnsServerError() = runBlocking {
+        assumeTrue(BuildConfig.APP_ROLE == "DRIVER")
+        ShadowSmsManager.setDefaultSmsSubscriptionId(1)
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(503).message("Service Unavailable")
+                .body("""{"detail":"OTP storage unavailable"}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val repository = SmsForwardRepository(db, SmsForwarderClient(httpClient, appContext = context), context)
+        repository.saveConfig(driverConfig())
+        com.example.utils.DriverSmsSubscription.remember(context, driverPhone, "SIM 2 (Sub #17)")
+
+        val result = repository.performHeartbeatAndCommandPoll()
+
+        assertFalse(result.isSuccess)
+        assertEquals(503, result.httpCode)
+        assertNull(
+            "HTTP 5xx proves IP connectivity exists and must not spend a paid SMS",
             shadowOf(modem()).lastSentTextMessageParams
         )
     }
