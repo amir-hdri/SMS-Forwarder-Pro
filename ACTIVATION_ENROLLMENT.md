@@ -1,8 +1,8 @@
 # Driver activation from BarPro
 
-**Current source: 2.5.1 (code 20, 2026-12-18), commit `5569b2b`.** This file describes the activation and enrollment behavior implemented in this Android repository and the BarPro-main wire contract it talks to. The local `backend/` in this repository does **not** implement `bootstrap/*`, `enroll`, `resolve-driver` or `hub-enroll`; those endpoints live in `BarPro-main`.
+**Current source: 2.5.2 (code 21, 2026-12-25), commit `ceafb22`.** This file describes the activation and enrollment behavior implemented in this Android repository and the BarPro-main wire contract it talks to. The local `backend/` in this repository does **not** implement `bootstrap/*`, `enroll`, `resolve-driver` or `hub-enroll`; those endpoints live in `BarPro-main`.
 
-**Latest public GitHub release remains v2.1.15 (code 18).** The 2.5.1 APKs are a local delivery; see [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) and [INSTALL_2_5_1.fa.md](INSTALL_2_5_1.fa.md). The 2.5 transport is Central HTTP on port 80 (`http://87.107.160.251`); the HTTPS/GSM-only behavior in the dated sections at the bottom is historical.
+**Latest public GitHub release is v2.5.2 (code 21); v2.1.15 (code 18) is superseded.** See [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) and [INSTALL_2_5_2.fa.md](INSTALL_2_5_2.fa.md). The 2.5 transport is Central HTTP on port 80 (`http://87.107.160.251`); the HTTPS/GSM-only behavior in the dated sections at the bottom is historical.
 
 ---
 
@@ -40,7 +40,7 @@ Entry point: `MainViewModel.resolveAndActivateDriver(rawPhone, driverFullName)` 
 
 ---
 
-## 2. Error and throttle contract (2.5.1)
+## 2. Error and throttle contract (2.5.1/2.5.2)
 
 - **`429` throttle:** `BootstrapClient` reads the real `Retry-After` header on challenge and poll responses. `BootstrapCoordinator.throttleWaitMs` uses the server value (fallback 60 seconds) clamped to 5–900 seconds; the wait `throttled_until` is persisted in the pending challenge so a restart/foreground resumes the same attempt without sending another SMS. A throttle never authorizes another request before the window ends.
 - **`403` denial headers:** `BootstrapClient` reads `X-BarPro-Bootstrap-Reason` and `X-BarPro-Bootstrap-Denied-At` (epoch seconds; formatted as local `HH:mm`) and appends the exact Persian message for any of the five server reasons plus the server rejection time. Unknown reason values are shown verbatim as `علت دقیق سرور: …`.
@@ -51,12 +51,12 @@ Entry point: `MainViewModel.resolveAndActivateDriver(rawPhone, driverFullName)` 
 
 ---
 
-## 3. Post-activation transport and heartbeat (2.5.1)
+## 3. Post-activation transport and heartbeat (2.5.1/2.5.2)
 
 - **Primary HTTP:** Driver OTP, health and queue recovery go directly to Central `http://87.107.160.251` on port 80. The endpoint is `<origin>/api/v1/otp/sms-forwarder/<phone>` for a Driver credential with a 64-hex token. The request carries `X-OTP-Webhook-Token`, `X-Driver-Phone`, `X-Device-Id`, `User-Agent: BarPro-Forwarder-Android/1.0`.
 - **GSM fallback:** when HTTP fails with a retryable error **other than `429`** and `primarySmsRelayEnabled` or `enableSmsFallback` is enabled, the Driver sends the signed `BP1#<phone>#<timestamp>#<code>#<signature>` envelope to the carrier-matched Hub SIM. `429` stays in the outbox/retry path and does not trigger a paid SMS fallback. Stop, consent, mandatory-update and original source timestamp are enforced at handoff and on retries. Statuses `SMS_DISPATCHED`, `SMS_SENT` and `SMS_DELIVERED` are distinct from server confirmation; the read-only `OTP_RECEIPT_STATUS` lookup confirms a receipt for the same phone/code/source time without resending the SMS (implemented in the app; not in this repo's local backend).
 - **Hub relay:** the Hub verifies the envelope HMAC (`MessageDigest.isEqual`), stores it in the Room outbox, and posts `{from, text}` to `/api/v1/otp/sms-gateway`; it expects `status=success`, `health_acknowledged`, or `probe_acknowledged` and confirms by receipt for probes. The Hub can also forward a direct OTP to `/sms-forwarder` using `HUB1_...`, `X-OTP-Hub-Signature` and Hub metadata (`app_role`, `hub_numbers`, `hub_target_phone`).
-- **Heartbeat:** `ServerHealthMonitor` sends an authenticated `HEALTH_CHECK` (HTTP) with permission flags; the response must be `status=ready`, `success=true`, `otp_detected=false`. `DriverHeartbeatGate` records only successful pings and coalesces them for 30 seconds; a failed ping does not suppress the next attempt. After activation, `performHeartbeatWithImmediateRetry` tries up to 3 times (delays 2s, 5s) and propagates cancellation. The regular interval is `healthCheckIntervalMinutes` (default 5, range 1–60). Driver health uses `CellularEgress` when VPN is active; failure is fail-closed. Hub health uses its scoped credential.
+- **Heartbeat:** `ServerHealthMonitor` sends an authenticated `HEALTH_CHECK` (HTTP) with permission flags; the response must be `status=ready`, `success=true`, `otp_detected=false`. `DriverHeartbeatGate` records only successful pings and coalesces them for 30 seconds; a failed ping does not suppress the next attempt. After activation, `performHeartbeatWithImmediateRetry` tries up to 3 times (delays 2s, 5s) and propagates cancellation. The regular interval is `healthCheckIntervalMinutes` (default 5, range 1–60). Driver health uses `CellularEgress` when VPN is active; failure is fail-closed. Hub health uses its scoped credential. Since 2.5.2, state updates are serialized (`stateLock`/`periodicLock`), back-to-back failures for the same profile within 30 seconds count as one outage incident (the alert fires once per active incident, while continuous failures spaced ≥30s still reach threshold), and `startPeriodicMonitoring` accepts `restartIfActive` (set `false` by `SmsForwarderService`) so repeated service starts do not restart the monitor or burst duplicate heartbeats.
 - **Server clock:** `ServerClock` processes the response `Date` header, persists the skew (SharedPreferences), resets under 15 seconds and applies skew of 30 seconds or more (maximum accepted 24 hours). SMS source timestamps are never replaced.
 
 ---
@@ -73,11 +73,11 @@ A public Hub APK upgrades an existing authorized Hub and preserves its stored pr
 
 ---
 
-## 5. Verification receipt (2026-12-19)
+## 5. Verification receipt (2026-12-25)
 
-- JVM: Driver `448` tests (`446` passed, `2` skipped) and Hub `380` tests (`373` passed, `7` skipped) — `828` total, `0` failures/errors.
-- Lint: `driverDebug` and `hubDebug` reports `0 errors`; warnings remain.
-- Signed 2.5.1 APKs: `versionCode=20`, `2.5.1-driver`/`2.5.1-hub`, same retained signer `e8a9de…868549f5`, non-debuggable, no private Hub asset; details in [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md).
+- JVM: Driver `454` tests (`452` passed, `2` skipped) and Hub `386` tests (`375` passed, `11` skipped) — `840` total, `827` passed, `0` failures/errors.
+- Lint: `driverDebug` (`0 errors`, `98 warnings`) and `hubDebug` (`0 errors`, `99 warnings`).
+- Signed 2.5.2 APKs: `versionCode=21`, `2.5.2-driver`/`2.5.2-hub`, same retained signer `e8a9de…868549f5`, non-debuggable, no private Hub asset; details in [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md).
 - Unit/simulation coverage includes `BootstrapCoordinatorTest`, `BootstrapActivationSimTest`, `Phase1ActivationTest`, `EnrollmentNameNormalizationTest`, `BootstrapDispatchReliabilityTest`, `BootstrapCryptoTest`, `HubBootstrapWorkerTest`, `HubInstallActivationTest`, `HubDirectForwardTest`, `PrivateHubRelayTest`, `DriverActivationStageTest`, `DriverActivationOwnershipTest`, `MaintenanceConfigRaceTest` and `DatabaseMigrationTest`.
 - Not executed in this receipt: the `backend/tests` suite (missing `fastapi`/`pydantic` on this Mac; only `py_compile`-clean), real handset install, real carrier SMS, Hub panel registration and live `challenge → SMS → prove → grant → heartbeat`/UTCMS issuance.
 
@@ -85,7 +85,7 @@ A public Hub APK upgrades an existing authorized Hub and preserves its stored pr
 
 ## Historical snapshots (superseded)
 
-The paragraphs below are dated records of earlier releases. Their HTTPS transport, GSM-only routine traffic, `READ_PHONE_NUMBERS` limitation and older test counts are **not current** after 2.5/2.5.1. See [RELEASE_2_1_15.fa.md](RELEASE_2_1_15.fa.md), [RELEASE_2_1_8.fa.md](RELEASE_2_1_8.fa.md), [RELEASE_2_1_9.fa.md](RELEASE_2_1_9.fa.md), [AUTOMATIC_ACTIVATION.md](AUTOMATIC_ACTIVATION.md) and [HUB_CREDENTIAL_VERIFICATION.md](HUB_CREDENTIAL_VERIFICATION.md).
+The paragraphs below are dated records of earlier releases. Their HTTPS transport, GSM-only routine traffic, `READ_PHONE_NUMBERS` limitation and older test counts are **not current** after 2.5/2.5.1/2.5.2. See [RELEASE_2_1_15.fa.md](RELEASE_2_1_15.fa.md), [RELEASE_2_1_8.fa.md](RELEASE_2_1_8.fa.md), [RELEASE_2_1_9.fa.md](RELEASE_2_1_9.fa.md), [AUTOMATIC_ACTIVATION.md](AUTOMATIC_ACTIVATION.md) and [HUB_CREDENTIAL_VERIFICATION.md](HUB_CREDENTIAL_VERIFICATION.md).
 
 ### 2.1.2/2.1.4/2.1.8 automatic activation and link flow (2026-10-25 to 2026-11-16)
 
@@ -93,4 +93,4 @@ The paragraphs below are dated records of earlier releases. Their HTTPS transpor
 - The 2.1.2 documented transport was HTTPS with the app's owned CA; the 2.1.4 receipt changed to Central HTTP 80 for selected hosts. Routine Driver OTP/health in those versions used GSM to the carrier-matched Hub and disabled Driver HTTP heartbeat/outbox replay; 2.5 reversed that so HTTP is primary and GSM is fallback.
 - The legacy link flow (`barpro-forwarder://enroll#ticket=...&server=...`) remains: tickets are single-use, 15 minutes, device/phone bound; responses use `barpro-driver-v1` with a 64-hex token and phone-specific endpoint. `EnrollmentManager` stages secrets in Keystore-backed preferences until SMS permissions are granted and keeps Room credential columns redacted.
 - **Historical `READ_PHONE_NUMBERS` statement:** the 2.1.4/2.1.8 docs said API 30+ SIM-number lookup required `READ_PHONE_NUMBERS`, which the app “does not request.” Since 2.5.1 the manifest **does declare and request** `READ_PHONE_NUMBERS` for Driver activation; on API 26+ it is part of `getRequiredRuntimePermissions()`.
-- **Historical test/artifact claims:** older sections recorded 2.1.2 code 5 APKs (`e4ae57b2…`, `4dbbe850…`), 2.1.4 code 7 and 2.1.8 code 11 with different test counts and HS256 HTTPS checks. Those are dated snapshots and do not verify the 2.5.1 source.
+- **Historical test/artifact claims:** older sections recorded 2.1.2 code 5 APKs (`e4ae57b2…`, `4dbbe850…`), 2.1.4 code 7 and 2.1.8 code 11 with different test counts and HS256 HTTPS checks. Those are dated snapshots and do not verify the 2.5.2 source.

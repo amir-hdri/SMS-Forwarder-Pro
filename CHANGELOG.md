@@ -1,6 +1,14 @@
 # Changelog
 
-## 2.5.1 — 2026-12-18 (versionCode 20, local APK / phase-1 activation fixes)
+## 2.5.2 — 2026-12-25 (versionCode 21, public GitHub release `v2.5.2`)
+
+- Fix repeated disconnect-alert double counting and restarting periodic health monitor (`ServerHealthMonitor` / `SmsForwarderService`): serialize state with `stateLock`/`periodicLock`, debounce back-to-back failures for the same profile within 30s into one outage incident (while continuous failures spaced ≥30s still reach threshold and alert), fire the disconnected notification once per active incident, and add `restartIfActive` (set to `false` in `SmsForwarderService`) so repeated `startService` calls do not cancel/relaunch the monitor and burst duplicate immediate heartbeats.
+- Show distinct Persian messages for HTTP `502` (central server restart/update) and `504` (upstream timeout) in `SmsForwarderClient`, include the HTTP status on other `5xx`, and pass `502`/`504` through `ServerHealthNotifier` instead of a generic internal-server error.
+- Extend Driver SMS route probe polling (`SmsForwardRepository.testDriverSmsRoute`) from 6×2s/20s to 25×3s/75s and continue polling through transient network errors and retryable `5xx` (e.g. `502`), stopping early only on non-retryable non-200 responses.
+- Add `DriverHeartbeatAndProbeReliabilityTest` (6 cases) and update `DriverForwardingStrategyTest` debounce expectation. JVM tests: Driver 454 (452 passed, 2 skipped), Hub 386 (375 passed, 11 skipped) = 840 cases, 827 passed, 13 skipped, 0 failures/errors. Debug lint: `driverDebug` 0 errors / 98 warnings, `hubDebug` 0 errors / 99 warnings.
+- Publish signed Driver/Hub APKs from commit `ceafb22` (`versionCode=21`, retained signer `e8a9dec1…868549f5`, non-debuggable, no private Hub asset, 216 source inputs): Driver `912bf0678b0a51ef4145f495f1abd0bf0fec179ca5a097787a2be6bb084c756e` (4,437,210 bytes), Hub `6eaa747c7704cf0ab850ed9dad386541b2991d28ca9bf34e3096b65702fbbd0d` (4,469,962 bytes). GitHub Release `v2.5.2` is now Latest, superseding `v2.1.15`. All 9 BarPro hosts verified healthy on backend `01bae120…` (`/api/v1/otp/health` 200, no forwarder code delta since `6004a6b6`); no server-side APK host for Forward BarPro. See [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md), [INSTALL_2_5_2.fa.md](INSTALL_2_5_2.fa.md) and `releases/v2.5.2/`.
+
+## 2.5.1 — 2026-12-18 (versionCode 20, local APK / phase-1 activation fixes; superseded by 2.5.2)
 
 - Align with BarPro server release `6004a6b6`: read and honor real server `Retry-After` headers (capped at 900s) on `429` challenge/poll responses, and parse `X-BarPro-Bootstrap-Reason` / `X-BarPro-Bootstrap-Denied-At` to display exact Persian denial reasons (all 5 server codes + server rejection time) on `403`.
 - Rotate immediately to the next SIM on `sim_origin_mismatch` within the same challenge (20s spacing guard) and decouple Hub destination rotation from SIM rotation so all SIM × destination pairs are covered.

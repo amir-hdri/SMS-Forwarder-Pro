@@ -1,0 +1,60 @@
+{
+  "schema": "forward-barpro/release-verification/v2",
+  "verified_at_utc": "2026-12-25T08:36:48Z",
+  "artifact_status": "verified_exact_public_apks",
+  "release_tag": "v2.5.2",
+  "source_commit": "89f8cb2f019dc1d9daa00bf3f3ebd150f768b0d4",
+  "version_code": 21,
+  "version_name": "2.5.2",
+  "apks": [
+    {
+      "role": "driver",
+      "file_name": "Forward-BarPro-Driver-2.5.2.apk",
+      "sha256": "912bf0678b0a51ef4145f495f1abd0bf0fec179ca5a097787a2be6bb084c756e",
+      "bytes": 4437210,
+      "application_id": "ir.barpro.fleet.smsforwarder.driver",
+      "version_code": 21,
+      "version_name": "2.5.2-driver",
+      "signer_sha256": "e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5",
+      "debuggable": false,
+      "overwriting_input_merger_init": true,
+      "has_private_hub_asset": false
+    },
+    {
+      "role": "hub",
+      "file_name": "Forward-BarPro-Hub-2.5.2.apk",
+      "sha256": "6eaa747c7704cf0ab850ed9dad386541b2991d28ca9bf34e3096b65702fbbd0d",
+      "bytes": 4469962,
+      "application_id": "ir.barpro.fleet.smsforwarder.hub",
+      "version_code": 21,
+      "version_name": "2.5.2-hub",
+      "signer_sha256": "e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5",
+      "debuggable": false,
+      "overwriting_input_merger_init": true,
+      "has_private_hub_asset": false
+    }
+  ],
+  "source_inputs": {
+    "count": 216,
+    "matching_commit_input_count": 216,
+    "source_inputs_asset": "SOURCE_INPUTS.json",
+    "unchanged_after_build": true
+  },
+  "jvm_tests": {
+    "cases": 840,
+    "passed": 827,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 13
+  },
+  "lint": {
+    "driverDebug": {
+      "errors": 0,
+      "warnings": 98
+    },
+    "hubDebug": {
+      "errors": 0,
+      "warnings": 99
+    }
+  }
+}

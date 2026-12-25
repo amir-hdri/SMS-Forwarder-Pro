@@ -1,6 +1,6 @@
 # Forward BarPro - معماری فنی سیستم (Technical Architecture)
 
-این سند معماری فنی نسخهٔ **2.5.1 (کد 20)** را بر اساس سورس همین مخزن (`5569b2b`) تشریح می‌کند. سامانه از دو بخش اصلی تشکیل شده است:
+این سند معماری فنی نسخهٔ **2.5.2 (کد 21)** را بر اساس سورس همین مخزن (`ceafb22`) تشریح می‌کند. سامانه از دو بخش اصلی تشکیل شده است:
 
 ۱. **کلاینت اندروید (Forward BarPro)**: در دو فلور `driver` و `hub` از سورس مشترک `app/src/main` ساخته می‌شود؛ دریافت پیامک، استخراج OTP، ارسال HTTP به سرور مرکزی، رله/فالبک پیامکی به هاب، فعال‌سازی و صف آفلاین.
 ۲. **بک‌اند پردازش و اتوماسیون (FastAPI + Redis Vault/Streams + Playwright page contract)**: وب‌هوک دریافت پیامک، صندوق امن رمز یکبار مصرف (OTP)، صف پایدار و قرارداد اتوماسیون UTCMS. این بک‌اندِ مخزن، **جایگزین سرور تولیدی `BarPro-main` نیست**؛ مسیرهای `bootstrap/*` و `hub-enroll` و صدور بارنامه در `BarPro-main` پیاده‌سازی شده‌اند.
@@ -15,7 +15,7 @@
            │ پیامک کد تایید ۵ یا ۶ رقمی بارنامه / سهمیه سوخت
            ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│              گوشی راننده یا هاب (Forward BarPro 2.5.1)                 │
+│              گوشی راننده یا هاب (Forward BarPro 2.5.2)                 │
 │                                                                        │
 │   SmsReceiver (BROADCAST_SMS, priority 999)                             │
 │   ├─ پیام BPA1#<nonce> و نقش HUB → اثبات inline و کار یکتای KEEP (۵s)   │
@@ -67,9 +67,9 @@
 - **`configurationError(config, requireRecipient)`**: آدرس کامل HTTP/HTTPS می‌خواهد؛ برای میزبان مرکزی فقط HTTP پورت ۸۰ مجاز است؛ cleartext برای دیگر میزبان‌ها فقط با `allowCleartextTransport`؛ نام کاربری/رمز/فرگمنت ممنوع؛ مسیر باید `sms-forwarder`، `webhook`، `sms-gateway` یا نسخهٔ شماره‌دار آن باشد؛ توکن نمی‌تواند URL باشد؛ رمزنگاری بدنه باید خاموش باشد (`isEncryptionEnabled=false`)؛ در صورت `requireRecipient` شمارهٔ ۱۱ رقمی ایران معتبر است؛ و `retryable` فقط `null`، `408`، `429` و `5xx` را بازتلاش‌پذیر می‌داند.
 - **`ManagedTransport`**: `CENTRAL_HOST = 87.107.160.251`؛ `canonical` آدرس `https://87.107.160.251:443` را به `http://...:80` نگاشت می‌کند؛ `permitsForwarderTransport` برای میزبان مرکزی فقط HTTP 80 و برای بقیه HTTPS را می‌پذیرد؛ `network_security_config.xml` فقط برای همین میزبان cleartext را باز می‌کند (localhost/127.0.0.1/::1 فقط در debug).
 - **`ServerClock`**: از هدر `Date` پاسخ سرور استفاده می‌کند؛ اختلاف کمتر از ۱۵ ثانیه را صفر و از ۳۰ ثانیه را اعمال می‌کند (سقف ۲۴ ساعت)؛ مقدار را در `SharedPreferences` (`barpro_server_clock`) ذخیره می‌کند؛ زمان مبدأ پیامک هرگز جایگزین نمی‌شود.
-- **`SmsForwarderClient`**: ارسال JSON با `X-OTP-Webhook-Token`، `User-Agent: BarPro-Forwarder-Android/1.0` و در صورت وجود `X-Driver-Phone` و `X-Device-Id`؛ آدرس راننده با توکن ۶۴ رقمی هگز به `/sms-forwarder/<phone>` تبدیل می‌شود؛ `followRedirects=false`، `retryOnConnectionFailure=false`؛ `maxRetries` پیش‌فرض ۲ (بیشینه ۳)؛ پاسخ موفق فقط با `success=true`، `status` مورد انتظار (یا `duplicate` وقتی `success` انتظار می‌رود) و در حالت OTP با `otp_detected=true`؛ `HEALTH_CHECK` پاسخ `ready` را می‌خواهد؛ `OTP_RECEIPT_STATUS`/`SMS_PROBE_STATUS` برای رسید خواندنی است؛ `relayGatewaySms` پاکت BP1 را به `/sms-gateway` می‌فرستد.
+- **`SmsForwarderClient`**: ارسال JSON با `X-OTP-Webhook-Token`، `User-Agent: BarPro-Forwarder-Android/1.0` و در صورت وجود `X-Driver-Phone` و `X-Device-Id`؛ آدرس راننده با توکن ۶۴ رقمی هگز به `/sms-forwarder/<phone>` تبدیل می‌شود؛ `followRedirects=false`، `retryOnConnectionFailure=false`؛ `maxRetries` پیش‌فرض ۲ (بیشینه ۳)؛ پاسخ موفق فقط با `success=true`، `status` مورد انتظار (یا `duplicate` وقتی `success` انتظار می‌رود) و در حالت OTP با `otp_detected=true`؛ `HEALTH_CHECK` پاسخ `ready` را می‌خواهد؛ `OTP_RECEIPT_STATUS`/`SMS_PROBE_STATUS` برای رسید خواندنی است؛ پیام‌های `502`/`504` متمایز و سایر `5xx` شامل کد HTTP هستند؛ `relayGatewaySms` پاکت BP1 را به `/sms-gateway` می‌فرستد. تست پیامک راننده (`testDriverSmsRoute`) تا ۲۵ بار با فاصلهٔ ۳ ثانیه (سقف ۷۵ ثانیه) poll می‌کند و در خطای شبکه/`5xx` گذرا ادامه می‌دهد.
 - **`HubRequestAuth`**: برای توکن `HUB1_<16hex>_<64hex>` هر درخواست را با `X-OTP-Webhook-Token`، `X-OTP-Hub-Device` (`hub_<32hex>`)، `X-OTP-Hub-Timestamp` (ثانیه از `ServerClock.calibratedNow(context)`)، `X-OTP-Hub-Nonce` (۱۶ بایت تصادفی URL-safe Base64) و `X-OTP-Hub-Signature` (امضای RSA روی `barpro-hub-request-v1\n<device>\n<METHOD>\n<path>\n<timestamp>\n<nonce>\n<SHA256(body)>`) امضا می‌کند. فقط `POST` هم‌مبدأ بدون query روی `/api/v1/otp/(sms-forwarder|sms-gateway)(/<phone>)?` و `/api/v1/otp/bootstrap/prove` مجاز است.
-- **`ServerHealthMonitor`**: `performHealthPing` فقط با `isMasterEnabled`، `userConsentGiven`، آدرس غیرخالی و نبود `blockedByMandatoryUpdate`؛ نقش DRIVER هنگام فعال بودن VPN از `CellularEgress` استفاده می‌کند؛ `healthCheckIntervalMinutes` در بازهٔ `1..60` است؛ `DriverHeartbeatGate` فقط موفقیت را در پنجرهٔ ۳۰ ثانیه‌ای ثبت می‌کند و پس از فعال‌سازی `performHeartbeatWithImmediateRetry` تا ۳ تلاش با تأخیر ۲ و ۵ ثانیه انجام می‌دهد (`CancellationException` عبور می‌کند).
+- **`ServerHealthMonitor`**: `performHealthPing` فقط با `isMasterEnabled`، `userConsentGiven`، آدرس غیرخالی و نبود `blockedByMandatoryUpdate`؛ نقش DRIVER هنگام فعال بودن VPN از `CellularEgress` استفاده می‌کند؛ `healthCheckIntervalMinutes` در بازهٔ `1..60` است؛ `DriverHeartbeatGate` فقط موفقیت را در پنجرهٔ ۳۰ ثانیه‌ای ثبت می‌کند و پس از فعال‌سازی `performHeartbeatWithImmediateRetry` تا ۳ تلاش با تأخیر ۲ و ۵ ثانیه انجام می‌دهد (`CancellationException` عبور می‌کند). وضعیت با `stateLock`/`periodicLock` سریال می‌شود؛ خطاهای سریع پشت‌سرهم یک پروفایل در پنجرهٔ ۳۰ ثانیه‌ای (`FAILURE_DEBOUNCE_WINDOW_MS`) یک رخداد قطعی شمرده می‌شوند، هشدار فعال فقط یک‌بار نمایش داده می‌شود و `recordSuccess` شمارنده/پنجره را صفر می‌کند؛ `startPeriodicMonitoring` پارامتر `restartIfActive` دارد.
 
 ### ۲.۴ موتور استخراج OTP و پاکت‌ها
 - **`OtpExtractor.kt`**: کد **۵ رقمی** فقط با برچسب/کلیدواژهٔ OTP (`کد تایید/کد ورود/رمز یکبار مصرف/...`) و کد **۶ رقمی** با قالب‌های قدیمی پشتیبانی می‌شود؛ ۴/۷/غیررقمی رد می‌شود؛ `رمز دوم` و پیامک‌های تأیید بدون کلیدواژهٔ OTP رد می‌شوند؛ دو حالت با/بدون gate فرستنده (برای DRIVER/HUB).
@@ -95,7 +95,7 @@
 - **`HubProvisioningAssets` در `app/build.gradle.kts`**: برای بیلد خصوصی هاب، فایل پروفایل بیرون از مخزن (`BARPRO_HUB_PROVISIONING_PROFILE_FILE`) لازم است و `--no-build-cache` اجباری است؛ asset در هر بیلد پاک و بازتولید می‌شود؛ بیلدهای عمومی هیچ asset خصوصی ندارند و `BARPRO_DRIVER_WEBHOOK_TOKEN`/`BARPRO_HUB_WEBHOOK_TOKEN` باید خالی باشند.
 
 ### ۲.۷ پس‌زمینه و تاب‌آوری (`service/*`، `receiver/*`)
-- **`SmsForwarderService`**: سرویس فورگراند با `foregroundServiceType="remoteMessaging|dataSync"`، اعلان کانال `sms_forwarder_service` با `IMPORTANCE_LOW`، `START_STICKY` و توقف در `stopService`.
+- **`SmsForwarderService`**: سرویس فورگراند با `foregroundServiceType="remoteMessaging|dataSync"`، اعلان کانال `sms_forwarder_service` با `IMPORTANCE_LOW`، `START_STICKY` و توقف در `stopService`؛ پایش دوره‌ای با `restartIfActive = false` شروع می‌شود تا `startService`های مکرر حلقه/Heartbeat را تکرار نکنند.
 - **`SmsReceiver`**: مجوز `BROADCAST_SMS`، اولویت ۹۹۹؛ `WakeLock` ۱۰ ثانیه برای پردازش پیامک، ۱۵ ثانیه برای اثبات فعال‌سازی، `goAsync` با مهلت ۸ ثانیه؛ `HeartbeatAlarmReceiver` قفل ۲۵ ثانیه.
 - **`SmsSyncWorker`**: کار یکتای `sms_sync_<logId>` با `KEEP`، تأخیر ۰ تا ۴۵ ثانیه، `MAX_RETRIES = 5`، backoff نمایی؛ برای DRIVER قید شبکه `NOT_REQUIRED` (چون مسیر GSM هم هست) و برای HUB `CONNECTED`.
 - **`HeartbeatAlarmManager` / `HeartbeatAlarmReceiver`**: زمان‌بندی هارت‌بیت با `healthCheckIntervalMinutes` (۱ تا ۶۰) و `AlarmManager`؛ `SCHEDULE_EXACT_ALARM` در مانیفست؛ `ServerHealthNotifier` برای هشدار قطع/بازیابی.
@@ -138,12 +138,12 @@
 
 ---
 
-## ۵. آزمون‌ها و راستی‌آزمایی (Verification Snapshot — 2026-12-19)
+## ۵. آزمون‌ها و راستی‌آزمایی (Verification Snapshot — 2026-12-25)
 
-- **JVM:** `testDriverDebugUnitTest` ۴۴۸ مورد (۴۴۶ پاس، ۲ skip) و `testHubDebugUnitTest` ۳۸۰ مورد (۳۷۳ پاس، ۷ skip)؛ جمع **۸۲۸ مورد، ۸۱۹ پاس، ۰ شکست/خطا، ۹ skip**.
-- **Lint:** `driverDebug` و `hubDebug` هر دو `0 errors` (به‌ترتیب ۹۸ و ۹۹ هشدار)؛ گزارش‌های Release قبلی نیز `0 errors` داشتند.
-- **APKها:** دو APK نسخهٔ 2.5.1 (کد ۲۰) با امضای نگه‌داشته‌شده و `versionCode=20` تأیید شدند؛ جزئیات در [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md).
-- **تست‌های Android Instrumentation:** `EnrollmentIntentE2ETest`، `DeployedForwarderE2ETest`، `NativeBootstrapCryptoTest`، `NativeRelaySafetyTest`، `NativeUpgradePolicyTest`، `Phase25DriverReadinessE2ETest`، `ServerConfigE2ETest` و `ExampleInstrumentedTest` در `app/src/androidTest`؛ اجرای آن‌ها به دستگاه/شبیه‌ساز نیاز دارد و در snapshot 2.5.1 اجرا نشده‌اند.
+- **JVM:** `testDriverDebugUnitTest` ۴۵۴ مورد (۴۵۲ پاس، ۲ skip) و `testHubDebugUnitTest` ۳۸۶ مورد (۳۷۵ پاس، ۱۱ skip)؛ جمع **۸۴۰ مورد، ۸۲۷ پاس، ۰ شکست/خطا، ۱۳ skip**.
+- **Lint:** `driverDebug` و `hubDebug` هر دو `0 errors` (به‌ترتیب ۹۸ و ۹۹ هشدار).
+- **APKها:** دو APK نسخهٔ 2.5.2 (کد ۲۱) با امضای نگه‌داشته‌شده و `versionCode=21` تأیید شدند؛ جزئیات در [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md).
+- **تست‌های Android Instrumentation:** `EnrollmentIntentE2ETest`، `DeployedForwarderE2ETest`، `NativeBootstrapCryptoTest`، `NativeRelaySafetyTest`، `NativeUpgradePolicyTest`، `Phase25DriverReadinessE2ETest`، `ServerConfigE2ETest` و `ExampleInstrumentedTest` در `app/src/androidTest`؛ اجرای آن‌ها به دستگاه/شبیه‌ساز نیاز دارد و در snapshot 2.5.2 اجرا نشده‌اند.
 - **بک‌اند:** `backend/tests` (پنج فایل، ۱۳۱ تابع آزمون) روی این مک اجرا نشد چون `fastapi`/`pydantic` نصب نیستند؛ کد پایتون دست‌کم `py_compile`-clean است.
 - **CI:** `.github/workflows/ci.yml` روی `ubuntu-latest` با JDK 21 فقط `testDriverDebugUnitTest`، `testHubDebugUnitTest`، `lintDriverDebug` و `lintHubDebug` را اجرا می‌کند.
 - **محدودیت‌ها:** هیچ آزمون زنده‌ای روی گوشی واقعی، سیم‌کارت واقعی، SMS اپراتور یا صدور بارنامهٔ واقعی در این snapshot اجرا نشده است.
@@ -157,4 +157,4 @@
 - [API_DOCUMENTATION.md](API_DOCUMENTATION.md) — قرارداد HTTP و کدهای خطای بک‌اند
 - [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) — درخت کامل فایل‌ها
 - [AGENTS.md](AGENTS.md) — راهنمای ایجنت‌ها و قاعده‌های تغییرات
-- [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) — شواهد نسخهٔ جاری
+- [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) — شواهد نسخهٔ جاری

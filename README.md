@@ -1,28 +1,29 @@
 # Forward BarPro
 # سامانه هوشمند فورواردر پیامک بارپرو (Forward BarPro)
 
-## نسخهٔ جاری (تحویل محلی): 2.5.1، کد 20 — 2026-12-18
+## نسخهٔ جاری (انتشار عمومی GitHub): 2.5.2، کد 21 — 2026-12-25
 
-نسخهٔ **2.5.1** (`versionCode=20`) اصلاحات فاز ۱ فعال‌سازی را (هم‌تراز با سرور `6004a6b6`) از کامیت `5569b2b` ارائه می‌دهد: مصرف واقعی `Retry-After`، نمایش علت دقیق `403` و ساعت رد سرور، چرخش فوری سیم‌کارت روی `sim_origin_mismatch` با جداسازی مقصد هاب، ترجیح MCC/MNC، امضای هاب با `ServerClock`، مهار `BPA1` تکراری (`BootstrapProofDebounce` + `initialDelay=5s`)، ثبت فقط‌موفقیت `DriverHeartbeatGate` با ۳ تلاش فوری پس از فعال‌سازی، و نرمال‌سازی دوطرفهٔ نام فارسی/عربی. جزئیات و هش APKهای محلی در [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) و مراحل نصب در [INSTALL_2_5_1.fa.md](INSTALL_2_5_1.fa.md) آمده است. آخرین tag/release عمومی روی GitHub همچنان [v2.1.15](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.15) (کد 18) است؛ این تحویل 2.5.1 فقط محلی است و روی GitHub منتشر نشده است.
+نسخهٔ **2.5.2** (`versionCode=21`) از کامیت `ceafb22` به‌صورت عمومی روی GitHub با تگ/انتشار [v2.5.2](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.5.2) منتشر شده و جایگزین `v2.1.15` (کد 18) به‌عنوان Latest است. این نسخه ریشه‌ای هشدارهای تکراری قطع اتصال و Heartbeat تکراری را برطرف می‌کند: شمارش خطاهای سریع پشت‌سرهم (زیر ۳۰ ثانیه) به‌عنوان یک رخداد قطعی (`ServerHealthMonitor`)، جلوگیری از restart حلقهٔ پایش و heartbeat تکراری با `restartIfActive=false` در `SmsForwarderService`، پیام‌های متمایز HTTP `502`/`504`، و افزایش مهلت Polling تست پیامک راننده به ۲۵ بار هر ۳ ثانیه (سقف ۷۵ ثانیه با ادامه در خطای شبکه/`5xx` گذرا). اصلاحات فاز ۱ فعال‌سازی 2.5.1 نیز حفظ شده‌اند. جزئیات و هش APKها در [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) و مراحل نصب در [INSTALL_2_5_2.fa.md](INSTALL_2_5_2.fa.md) آمده است. تحویل‌های 2.5 و 2.5.1 به‌عنوان snapshotهای محلی تاریخی نگه داشته شده‌اند.
 
-راستی‌آزمایی محلی دوباره در ۲۰۲۶-۱۲-۱۹ روی همین درخت و با JDK 21 انجام شد:
+راستی‌آزمایی در ۲۰۲۶-۱۲-۲۵ روی همین درخت و با JDK 21 انجام شد:
 
-- **آزمون‌های JVM:** Driver ۴۴۸ مورد (۴۴۶ پاس، ۲ skip) و Hub ۳۸۰ مورد (۳۷۳ پاس، ۷ skip)؛ جمع **۸۲۸ مورد، ۸۱۹ پاس، ۹ skip، ۰ شکست/خطا** (`./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest`).
-- **APKهای محلی:** هر دو با `versionCode=20`، نام‌های `2.5.1-driver` / `2.5.1-hub`، `minSdk=24`، `targetSdk=36`، غیرقابل‌دیباگ و امضای Scheme v2 با گواهی `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5` تأیید شدند. هش هر دو فایل با جدول [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) برابر است و `assets/barpro_hub_install.json` در هیچ‌کدام نیست؛ DEX شامل `http://87.107.160.251/api/v1/otp/sms-forwarder`، `09966567754`، `09047119812`، `X-BarPro-Bootstrap-Reason` و `sim_origin_mismatch` و فاقد `https://87.107.160.251` است.
+- **آزمون‌های JVM:** Driver ۴۵۴ مورد (۴۵۲ پاس، ۲ skip) و Hub ۳۸۶ مورد (۳۷۵ پاس، ۱۱ skip)؛ جمع **۸۴۰ مورد، ۸۲۷ پاس، ۱۳ skip اختیاری، ۰ شکست/خطا** (`./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest`).
+- **APKهای منتشرشده:** هر دو با `versionCode=21`، نام‌های `2.5.2-driver` / `2.5.2-hub`، `minSdk=24`، `targetSdk=36`، غیرقابل‌دیباگ و امضای Scheme v2 با گواهی `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5` تأیید شدند (Driver `912bf067…084c756e`، Hub `6eaa747c…02fbbd0d`). `assets/barpro_hub_install.json` در هیچ‌کدام نیست؛ DEX شامل `http://87.107.160.251/api/v1/otp/sms-forwarder`، `09966567754`، `09047119812`، `X-BarPro-Bootstrap-Reason`، `sim_origin_mismatch` و `OverwritingInputMerger` و فاقد `https://87.107.160.251` است. ۲۱۶ ورودی سورس در `releases/v2.5.2/SOURCE_INPUTS.json` ثابت است.
 - **Lint:** گزارش‌های به‌روز `driverDebug` (`0 errors`, ۹۸ هشدار) و `hubDebug` (`0 errors`, ۹۹ هشدار) با موفقیت ساخته شدند؛ هشدارها باقی‌مانده‌اند.
+- **سرورها:** هر ۹ میزبان BarPro سالم و روی بک‌اند `01bae120747244c81ad61516693a51a3a9bad6c9` (برابر `origin/main` مخزن `BarPro-main`) بودند؛ `GET http://87.107.160.251/api/v1/otp/health` پاسخ `200` (`healthy`) داد و بازهٔ `6004a6b6..01bae120` هیچ تغییری در کد فورواردر سمت سرور نداشت. توزیع Forward BarPro در 2.5.x از GitHub Release است و میزبان APK روی سرورها وجود ندارد.
 - **محدودیت:** `backend/tests` روی این مک اجرا نشد چون `fastapi`/`pydantic` نصب نیستند؛ نصب روی گوشی واقعی، دریافت SMS واقعی و صدور بارنامه در UTCMS نیز جزو این پذیرش نیستند.
 
 ## تحویل محلی 2.5، کد 19 — 2026-12-09
 
-در ۲٫۵، مسیرهای راننده و هاب به `http://87.107.160.251` روی پورت ۸۰ وصل می‌شوند. فعال‌سازی با سیم‌کارت ثبت‌شدهٔ راننده و بستهٔ خصوصی یک‌بارمصرف هاب، نیازی به تایپ آدرس یا کلید ندارند. ارسال OTP و بازیابی صف پس از فعال‌سازی در پس‌زمینه ادامه دارند. [راهنمای نصب](INSTALL_2_5.fa.md) و [گزارش و حدود راستی‌آزمایی](RELEASE_2_5.fa.md) مربوط به این تحویل‌اند و با 2.5.1 جایگزین شده‌اند.
+در ۲٫۵، مسیرهای راننده و هاب به `http://87.107.160.251` روی پورت ۸۰ وصل می‌شوند. فعال‌سازی با سیم‌کارت ثبت‌شدهٔ راننده و بستهٔ خصوصی یک‌بارمصرف هاب، نیازی به تایپ آدرس یا کلید ندارند. ارسال OTP و بازیابی صف پس از فعال‌سازی در پس‌زمینه ادامه دارند. [راهنمای نصب](INSTALL_2_5.fa.md) و [گزارش و حدود راستی‌آزمایی](RELEASE_2_5.fa.md) مربوط به این تحویل‌اند و با 2.5.1 و سپس 2.5.2 جایگزین شده‌اند.
 
-## آخرین انتشار عمومی روی GitHub: 2.1.15، کد 18 — 2026-12-08
+## انتشار عمومی پیشین روی GitHub: 2.1.15، کد 18 — 2026-12-08
 
-نسخه‌های رسمی Driver و Hub با قرارداد یکسان OTP (کدهای ۵ و ۶ رقمی UTCMS در ورود پیامک، ولت، انتظار و تزریق)، تشخیص وضعیت `duplicate` به‌عنوان تحویل موفق، پاسخ احرازشدهٔ `HEALTH_CHECK` با `ready`، رابط فعال‌سازی گام‌به‌گام راننده با تشخیص آمادگی سرور و اثبات زندهٔ `BPA1` در `SmsReceiver` هاب بدون تأخیر WorkManager در [انتشار v2.1.15](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.15) منتشر شده‌اند (`versionCode=18`، امضای `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`). ۷۳۲ آزمون JVM (۷۲۹ پاس، ۰ خطا، ۳ skip اختیاری loopback) و ۴ واریانت Lint با ۰ خطا و ۸۸ هشدار پاس شده‌اند. [راهنمای نصب 2.1.15](INSTALL_2_1_15.fa.md)، [گزارش انتشار 2.1.15](RELEASE_2_1_15.fa.md) و [پوشه انتشار v2.1.15](releases/v2.1.15/) مرجع همان انتشار عمومی‌اند. این اعداد snapshot همان انتشارند؛ تگ `v2.1.15` روی سورس `ae2fbfa823b4e7de5b8da3ac5c9571cdedb791c4` ثابت مانده است.
+این نسخه پیش از 2.5.2 آخرین انتشار عمومی بود. نسخه‌های رسمی Driver و Hub با قرارداد یکسان OTP (کدهای ۵ و ۶ رقمی UTCMS در ورود پیامک، ولت، انتظار و تزریق)، تشخیص وضعیت `duplicate` به‌عنوان تحویل موفق، پاسخ احرازشدهٔ `HEALTH_CHECK` با `ready`، رابط فعال‌سازی گام‌به‌گام راننده با تشخیص آمادگی سرور و اثبات زندهٔ `BPA1` در `SmsReceiver` هاب بدون تأخیر WorkManager در [انتشار v2.1.15](https://github.com/amir-hdri/SMS-Forwarder-Pro/releases/tag/v2.1.15) منتشر شده‌اند (`versionCode=18`، امضای `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`). ۷۳۲ آزمون JVM (۷۲۹ پاس، ۰ خطا، ۳ skip اختیاری loopback) و ۴ واریانت Lint با ۰ خطا و ۸۸ هشدار پاس شده‌اند. [راهنمای نصب 2.1.15](INSTALL_2_1_15.fa.md)، [گزارش انتشار 2.1.15](RELEASE_2_1_15.fa.md) و [پوشه انتشار v2.1.15](releases/v2.1.15/) مرجع همان انتشار عمومی‌اند. این اعداد snapshot همان انتشارند؛ تگ `v2.1.15` روی سورس `ae2fbfa823b4e7de5b8da3ac5c9571cdedb791c4` ثابت مانده است.
 
 ## انتشارهای تاریخی (فایل‌های انتشار آن‌ها دیگر در مخزن نگه داشته نمی‌شود)
 
-بخش‌های زیر snapshotهای تاریخ‌دارند و آخرین وضعیت مخزن نیستند؛ فقط `v2.1.15` در tagهای محلی و GitHub باقی مانده و تحویل‌های 2.5/2.5.1 محلی‌اند.
+بخش‌های زیر snapshotهای تاریخ‌دارند و آخرین وضعیت مخزن نیستند؛ تگ‌های `v2.1.15` و `v2.5.2` در مخزن/GitHub هستند و تحویل‌های 2.5/2.5.1 محلی بوده‌اند.
 
 ### 2.1.14، کد 17 — 2026-11-27 (حذف‌شده)
 
@@ -135,7 +136,7 @@
 | **سرویس وب بک‌اند** | Python 3 & FastAPI | `backend/app/main.py`؛ مسیرهای `/api/v1/otp/...` و `/api/v1/rpa/...` (این بک‌اند محلی جایگزین BarPro-main نیست) |
 | **صندوق و توزیع رویداد** | Redis (Vault، Pub/Sub، Streams) | کلیدهای `rpa:otp:{key}`، کانال `rpa:otp:channel:{key}`، idempotency `rpa:otp:idempotency:{fp}` و stream `rpa:otp:stream`؛ در نبود Redis واقعی، مدیر حافظهٔ درون‌فرایندی دارد |
 | **اتوماسیون مرورگر و وب** | Playwright page interface (Async Python) | `waybill_enhanced.py` روی `page.locator/fill` کار می‌کند؛ درایور مرورگر واقعی در `BarPro-main` است |
-| **تست‌های خودکار** | JUnit 4, Robolectric 4.16.1, Roborazzi 1.59.0 | snapshot ۲۰۲۶-۱۲-۱۹: Driver ۴۴۸ (۲ skip) + Hub ۳۸۰ (۷ skip) = ۸۲۸ مورد، ۸۱۹ پاس، ۰ خطا؛ CI فقط JVM و lint دیباگ را اجرا می‌کند |
+| **تست‌های خودکار** | JUnit 4, Robolectric 4.16.1, Roborazzi 1.59.0 | snapshot ۲۰۲۶-۱۲-۲۵: Driver ۴۵۴ (۲ skip) + Hub ۳۸۶ (۱۱ skip) = ۸۴۰ مورد، ۸۲۷ پاس، ۰ خطا؛ CI فقط JVM و lint دیباگ را اجرا می‌کند |
 
 ---
 
@@ -240,7 +241,7 @@ BP1#<phone>#<timestamp>#<code>#<signature>
    `canSendSms` برابر `false` شده و **هیچ پیامکی ارسال نمی‌شود**.
 3. **`driverPhone`** — برای تشخیص اپراتور و ساخت پاکت (در صورت خالی بودن، برنامه ابتدا تلاش می‌کند شماره را مستقیماً از سیم‌کارت سخت‌افزاری دستگاه بازخوانی کند).
 
-در 2.5.1 فعال‌سازی خودکار با `BPA1#<nonce>` و پاسخ رمز‌شدهٔ سرور، این مقادیر را خودکار تنظیم می‌کند؛
+در 2.5.1/2.5.2 فعال‌سازی خودکار با `BPA1#<nonce>` و پاسخ رمز‌شدهٔ سرور، این مقادیر را خودکار تنظیم می‌کند؛
 جزئیات در [ACTIVATION_ENROLLMENT.md](ACTIVATION_ENROLLMENT.md) آمده است.
 
 ### ترنسپورت و هارت‌بیت (وضعیت واقعی)
@@ -284,7 +285,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21
   -PBARPRO_HUB_PHONE_MCI=09120000001 \
   -PBARPRO_HUB_PHONE_IRANCELL=09350000001
 
-# اجرای آزمون‌های واحد هر دو فلور (snapshot ۲۰۲۶-۱۲-۱۹: ۸۲۸ مورد، ۸۱۹ پاس، ۹ skip)
+# اجرای آزمون‌های واحد هر دو فلور (snapshot ۲۰۲۶-۱۲-۲۵: ۸۴۰ مورد، ۸۲۷ پاس، ۱۳ skip)
 ./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest
 
 # اجرای Lint
@@ -300,18 +301,18 @@ adb install -r app/build/outputs/distribution/Forward-BarPro-Driver-driverDebug.
 
 ## 📑 فهرست مستندات فنی و راهنماها (Documentation Directory)
 
-- 📊 **[ممیزی انطباق با بارپرو (BarPro_Forwarder_Compatibility_Audit.xlsx)](BarPro_Forwarder_Compatibility_Audit.xlsx)**: ماتریس ۵ برگی شامل انطباق وب‌هوک، نیازمندی‌های ۱۰ گانه کاربری (REQ-01 تا REQ-10) و تاب‌آوری پس‌زمینه. این فایل یک snapshot تاریخ‌دار (v2.4، اکتبر ۲۰۲۶) است؛ اعداد آزمون و قاعدهٔ OTP آن قدیمی‌اند و مرجع فعلی، همین README و [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) هستند.
-- 🏛️ **[معماری فنی سیستم (ARCHITECTURE.md)](ARCHITECTURE.md)**: دیاگرام‌های جریان سرتاسری نسخهٔ 2.5.1، فعال‌سازی، رله هاب، صندوق Redis و قرارداد `BarProContract`.
+- 📊 **[ممیزی انطباق با بارپرو (BarPro_Forwarder_Compatibility_Audit.xlsx)](BarPro_Forwarder_Compatibility_Audit.xlsx)**: ماتریس ۵ برگی شامل انطباق وب‌هوک، نیازمندی‌های ۱۰ گانه کاربری (REQ-01 تا REQ-10) و تاب‌آوری پس‌زمینه. این فایل یک snapshot تاریخ‌دار (v2.4، اکتبر ۲۰۲۶) است؛ اعداد آزمون و قاعدهٔ OTP آن قدیمی‌اند و مرجع فعلی، همین README و [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) هستند.
+- 🏛️ **[معماری فنی سیستم (ARCHITECTURE.md)](ARCHITECTURE.md)**: دیاگرام‌های جریان سرتاسری نسخهٔ 2.5.2، فعال‌سازی، رله هاب، صندوق Redis و قرارداد `BarProContract`.
 - 🔌 **[مستندات کامل API سرور (API_DOCUMENTATION.md)](API_DOCUMENTATION.md)**: مشخصات وب‌هوک رسمی، هدرهای احراز هویت، replay protection، قواعد OTP و تفاوت‌های بک‌اند محلی با BarPro-main.
 - 📱 **[راهنمای جامع کاربری و استقرار (USER_GUIDE.md)](USER_GUIDE.md)**: راهنمای نصب و راه‌اندازی رانندگان و هاب، فعال‌سازی، مجوزها و عیب‌یابی.
 - 📁 **[ساختار کامل پوشه‌ها و فایل‌ها (PROJECT_STRUCTURE.md)](PROJECT_STRUCTURE.md)**: درخت کامل دایرکتوری‌ها، تفکیک کامپوننت‌های اندروید و بک‌اند.
 - 🔒 **[سیاست‌های حریم خصوصی و امنیت (PRIVACY_POLICY.md)](PRIVACY_POLICY.md)**: اصول ماسک‌کردن شماره، عدم ذخیره پیام‌های شخصی و تفکیک مجوزها.
 - 🤖 **[راهنمای ایجنت‌ها (AGENTS.md)](AGENTS.md)**: قراردادها، دستورهای ساخت/آزمون و قاعده‌های نگهداری برای تغییرات بعدی.
-- 🧾 **[گزارش انتشار 2.5.1](RELEASE_2_5_1.fa.md)** و **[راهنمای نصب 2.5.1](INSTALL_2_5_1.fa.md)**: جزئیات و هش APKهای محلی و مراحل ارتقا.
-- 📦 **[گزارش انتشار 2.5](RELEASE_2_5.fa.md)** و **[نصب 2.5](INSTALL_2_5.fa.md)**: تحویل محلی قبلی (تاریخی).
+- 🧾 **[گزارش انتشار 2.5.2](RELEASE_2_5_2.fa.md)** و **[راهنمای نصب 2.5.2](INSTALL_2_5_2.fa.md)**: جزئیات اصلاحات، هش APKها و مراحل ارتقا (انتشار عمومی جاری GitHub).
+- 📦 **[گزارش انتشار 2.5.1](RELEASE_2_5_1.fa.md)** و **[نصب 2.5.1](INSTALL_2_5_1.fa.md)**؛ **[گزارش انتشار 2.5](RELEASE_2_5.fa.md)** و **[نصب 2.5](INSTALL_2_5.fa.md)**: تحویل‌های محلی قبلی (تاریخی).
 - 🎯 **[قرارداد فعال‌سازی و ثبت‌نام (ACTIVATION_ENROLLMENT.md)](ACTIVATION_ENROLLMENT.md)** و **[گزارش راستی‌آزمایی رله ناوگان (FLEET_RELAY_VERIFICATION_2026-12-08.fa.md)](FLEET_RELAY_VERIFICATION_2026-12-08.fa.md)**: رفتار فعال‌سازی خودکار/دستی، اثبات `BPA1`، نصب خصوصی هاب و شواهد آزمون.
 - 🔍 **[بررسی عمیق OTP (OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md)](OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md)**: audit تاریخ‌دار مسیر OTP و وضعیت به‌روز اصلاحات.
-- 🏷️ **[انتشار و نصب 2.1.15](RELEASE_2_1_15.fa.md)** / **[نصب 2.1.15](INSTALL_2_1_15.fa.md)**: آخرین انتشار عمومی GitHub و فایل‌های `releases/v2.1.15/`.
+- 🏷️ **[انتشار و نصب 2.1.15](RELEASE_2_1_15.fa.md)** / **[نصب 2.1.15](INSTALL_2_1_15.fa.md)**: انتشار عمومی پیشین GitHub و فایل‌های تاریخی `releases/v2.1.15/`.
 - 🗂️ **[راهنمای نصب 2.1.8](INSTALL_2_1_8.fa.md)**، **[گزارش 2.1.9](RELEASE_2_1_9.fa.md)**، **[نصب 2.1.9](INSTALL_2_1_9.fa.md)** و **[گزارش 2.1.8](RELEASE_2_1_8.fa.md)**: snapshotهای تاریخ‌دار.
 - 📜 **[تاریخچه تغییرات (CHANGELOG.md)](CHANGELOG.md)**: خلاصهٔ همهٔ نسخه‌ها.
 - 📄 **[مجوز پروژه (LICENSE)](LICENSE)**: MIT.

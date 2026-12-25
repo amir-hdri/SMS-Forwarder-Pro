@@ -1,13 +1,14 @@
 # Forward BarPro agent reference
 
-## Current state — 2026-12-19
+## Current state — 2026-12-25
 
-- **Working source:** `main` at `be73f4b` (code commit `5569b2b`, 2.5.1 phase-1 activation fixes). `gradle.properties` pins `BARPRO_VERSION_CODE=20`, `BARPRO_VERSION_NAME=2.5.1`.
-- **Local delivery (not on GitHub Releases):** `2.5.1` signed release APKs in `app/build/outputs/distribution/Forward-BarPro-2.5.1/`:
-  - Driver: `fed86341e2493547ebca4246a502823351a7695e1b7d5e311295d1327cc3c8cb`
-  - Hub: `295d9f30edcb7a8c76d9eb2390c49a487222274929f8efb65e795c55a65ddc75`
-- **Latest public GitHub release/tag:** `v2.1.15` (code 18), tag on `ae2fbfa823b4e7de5b8da3ac5c9571cdedb791c4`; it is the only local/remote tag. Do not move that immutable tag for documentation commits. 2.5/2.5.1 are local deliveries only.
-- **Docs audited against source:** `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `USER_GUIDE.md`, `PROJECT_STRUCTURE.md`, `PRIVACY_POLICY.md`, `ACTIVATION_ENROLLMENT.md`, `RELEASE_2_5_1.fa.md`, `INSTALL_2_5_1.fa.md`; dated docs (`AUTOMATIC_ACTIVATION.md`, `HUB_CREDENTIAL_VERIFICATION.md`, `FLEET_RELAY_VERIFICATION_2026-12-08.fa.md`, `OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md`, `RELEASE_/INSTALL_2_1_*`) are marked historical/snapshot. Do not treat old paragraphs as fresh acceptance.
+- **Working source:** `main` with 2.5.2 code commit `ceafb22` (docs commit follows; 2.5.1 phase-1 activation fixes preserved). `gradle.properties` pins `BARPRO_VERSION_CODE=21`, `BARPRO_VERSION_NAME=2.5.2`.
+- **Public GitHub release (Latest):** `v2.5.2` (code 21), tag on code commit `89f8cb2f019dc1d9daa00bf3f3ebd150f768b0d4`; release folder `releases/v2.5.2/` (APKs as GitHub release assets, 216 source inputs, metadata):
+  - Driver: `912bf0678b0a51ef4145f495f1abd0bf0fec179ca5a097787a2be6bb084c756e` (4,437,210 bytes)
+  - Hub: `6eaa747c7704cf0ab850ed9dad386541b2991d28ca9bf34e3096b65702fbbd0d` (4,469,962 bytes)
+- **Previous public release/tag:** `v2.1.15` (code 18), tag on `ae2fbfa823b4e7de5b8da3ac5c9571cdedb791c4`; keep immutable, do not move. Local-only historical deliveries: 2.5/2.5.1.
+- **APK verification (2.5.2):** `versionCode=21`, `2.5.2-driver`/`2.5.2-hub`, minSdk 24, targetSdk 36, non-debuggable, Scheme v2 signer `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`, no `assets/barpro_hub_install.json`, DEX contains `http://87.107.160.251/api/v1/otp/sms-forwarder`, `09966567754`, `09047119812`, `X-BarPro-Bootstrap-Reason`, `sim_origin_mismatch`, `OverwritingInputMerger`, and no `https://87.107.160.251`.
+- **Docs audited against source:** `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `USER_GUIDE.md`, `PROJECT_STRUCTURE.md`, `PRIVACY_POLICY.md`, `ACTIVATION_ENROLLMENT.md`, `RELEASE_2_5_2.fa.md`, `INSTALL_2_5_2.fa.md`; dated docs (`RELEASE_/INSTALL_2_5_1`, `RELEASE_/INSTALL_2_5`, `AUTOMATIC_ACTIVATION.md`, `HUB_CREDENTIAL_VERIFICATION.md`, `FLEET_RELAY_VERIFICATION_2026-12-08.fa.md`, `OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md`, `RELEASE_/INSTALL_2_1_*`, `releases/v2.1.15/`) are marked historical/snapshot. Do not treat old paragraphs as fresh acceptance.
 
 ## Repository rules
 
@@ -30,8 +31,8 @@
   - `./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest`
   - `./gradlew --offline lintDriverDebug lintHubDebug`
   - CI (`/.github/workflows/ci.yml`) runs those four tasks on `ubuntu-latest` with Temurin 21.
-- Current verified snapshot (2026-12-19, this tree): **Driver 448 tests (446 passed, 2 skipped), Hub 380 (373 passed, 7 skipped) = 828 total, 0 failures/errors, 9 optional loopback skips**; debug lint reports `0 errors` (warnings remain). Re-run and report actual counts; they are not constants.
-- APK verification: `$ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs <apk>` and `aapt2 dump badging <apk>`; current 2.5.1 APKs: code 20, `2.5.1-driver`/`2.5.1-hub`, minSdk 24, targetSdk 36, non-debuggable, Scheme v2 signer `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`, no `assets/barpro_hub_install.json`, DEX contains `http://87.107.160.251/api/v1/otp/sms-forwarder`, `09966567754`, `09047119812`, `X-BarPro-Bootstrap-Reason`, `sim_origin_mismatch`, and no `https://87.107.160.251`.
+- Current verified snapshot (2026-12-25, this tree): **Driver 454 tests (452 passed, 2 skipped), Hub 386 (375 passed, 11 skipped) = 840 total, 827 passed, 0 failures/errors, 13 optional loopback skips**; debug lint reports `0 errors` (`driverDebug` 98 warnings, `hubDebug` 99 warnings). Re-run and report actual counts; they are not constants.
+- APK verification: `$ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs <apk>` and `aapt2 dump badging <apk>`; current 2.5.2 APKs: code 21, `2.5.2-driver`/`2.5.2-hub`, minSdk 24, targetSdk 36, non-debuggable, Scheme v2 signer `e8a9dec1977df7b260a99979d3c58867d01a00f5dfc587034e33513d868549f5`, no `assets/barpro_hub_install.json`, DEX contains `http://87.107.160.251/api/v1/otp/sms-forwarder`, `09966567754`, `09047119812`, `X-BarPro-Bootstrap-Reason`, `sim_origin_mismatch`, `OverwritingInputMerger`, and no `https://87.107.160.251`.
 - Backend: Python 3; `backend/tests` (5 files, 131 test functions) could not run on this Mac because `fastapi`/`pydantic` are not installed; Python files are reviewed and `py_compile`-clean only. Note the local `backend/app/core/redis.py` is an in-memory adapter, not a live Redis deployment and not the BarPro-main production receiver.
 - Android instrumentation tests live in `app/src/androidTest` (8 classes, including `NativeRelaySafetyTest`, `Phase25DriverReadinessE2ETest`, `EnrollmentIntentE2ETest`); they need a device/emulator and were not run in the 2026-12-19 receipt.
 
@@ -70,12 +71,12 @@
 
 ## Verification and open items
 
-- Executed 2026-12-19: `./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest` → Driver 448 (446 pass, 2 skip), Hub 380 (373 pass, 7 skip), 0 failures/errors; `lintDriverDebug lintHubDebug` → 0 errors. `apksigner`/`aapt2` confirmed the 2.5.1 APKs' hash, version, signer, non-debuggable and DEX claims; GitHub release list confirmed `v2.1.15` is still the latest public release.
+- Executed 2026-12-25: `./gradlew --offline testDriverDebugUnitTest testHubDebugUnitTest` → Driver 454 (452 pass, 2 skip), Hub 386 (375 pass, 11 skip), 0 failures/errors; `./gradlew --offline lintDriverDebug lintHubDebug` → 0 errors (98/99 warnings). `apksigner`/`aapt2` confirmed the 2.5.2 APKs' hashes, version 21, signer, non-debuggable and DEX claims; all 9 BarPro hosts verified healthy on backend `01bae120…` (`/api/v1/otp/health` 200), no forwarder code delta since `6004a6b6`, and GitHub release `v2.5.2` published as Latest superseding `v2.1.15`.
 - Not executed: `backend/tests` (missing `fastapi`/`pydantic`), Android instrumentation tests, physical handset install, real carrier SMS, BarPro panel registration and live `challenge → SMS → prove → grant → heartbeat`/UTCMS issuance. Field installation and panel driver registration remain open.
 - Older receipts (2.1.4–2.1.15, `AUTOMATIC_ACTIVATION.md`, `HUB_CREDENTIAL_VERIFICATION.md`, `FLEET_RELAY_VERIFICATION_2026-12-08.fa.md`) are dated snapshots; do not treat their HTTPS/GSM-only behavior, `READ_PHONE_NUMBERS` limitation, test counts or “5-digit never leaves OtpExtractor” statements as current.
 - `BarPro_Forwarder_Compatibility_Audit.xlsx` is a dated October 2026 audit sheet; README flags it as a snapshot.
 
 ## Docs
 
-- Current: `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `USER_GUIDE.md`, `PRIVACY_POLICY.md`, `PROJECT_STRUCTURE.md`, `ACTIVATION_ENROLLMENT.md`, `RELEASE_2_5_1.fa.md`, `INSTALL_2_5_1.fa.md`, `CHANGELOG.md`.
-- Historical: `RELEASE_2_5.fa.md`, `INSTALL_2_5.fa.md`, `RELEASE_2_1_15.fa.md`, `INSTALL_2_1_15.fa.md`, `RELEASE_2_1_8.fa.md`, `INSTALL_2_1_8.fa.md`, `RELEASE_2_1_9.fa.md`, `INSTALL_2_1_9.fa.md`, `RELEASE_2_1_4.md`, `RELEASE_2_1_5.md`, `RELEASE_2_1_6.md`, `AUTOMATIC_ACTIVATION.md`, `HUB_CREDENTIAL_VERIFICATION.md`, `OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md`, `FLEET_RELAY_VERIFICATION_2026-12-08.fa.md`, `releases/v2.1.15/`.
+- Current: `README.md`, `ARCHITECTURE.md`, `API_DOCUMENTATION.md`, `USER_GUIDE.md`, `PRIVACY_POLICY.md`, `PROJECT_STRUCTURE.md`, `ACTIVATION_ENROLLMENT.md`, `RELEASE_2_5_2.fa.md`, `INSTALL_2_5_2.fa.md`, `CHANGELOG.md`.
+- Historical: `RELEASE_2_5_1.fa.md`, `INSTALL_2_5_1.fa.md`, `RELEASE_2_5.fa.md`, `INSTALL_2_5.fa.md`, `RELEASE_2_1_15.fa.md`, `INSTALL_2_1_15.fa.md`, `RELEASE_2_1_8.fa.md`, `INSTALL_2_1_8.fa.md`, `RELEASE_2_1_9.fa.md`, `INSTALL_2_1_9.fa.md`, `RELEASE_2_1_4.md`, `RELEASE_2_1_5.md`, `RELEASE_2_1_6.md`, `AUTOMATIC_ACTIVATION.md`, `HUB_CREDENTIAL_VERIFICATION.md`, `OTP_RECEIVE_SEND_AUDIT_2026-12-06.fa.md`, `FLEET_RELAY_VERIFICATION_2026-12-08.fa.md`, `releases/v2.1.15/`.

@@ -1,13 +1,13 @@
 # Forward BarPro - راهنمای جامع کاربری و استقرار (User & Operations Guide)
 
-این راهنما بر اساس سورس نسخهٔ **2.5.1 (کد 20)** نوشته شده است و دستورالعمل‌های ساده برای رانندگان ناوگان و مدیران فنی سامانه بارپرو جهت استفاده از اپلیکیشن اندروید **Forward BarPro** و اتصال به سرور اتوماسیون بارنامه را شرح می‌دهد. آخرین انتشار عمومی GitHub همچنان **v2.1.15 (کد 18)** است و 2.5.1 یک تحویل محلی است.
+این راهنما بر اساس سورس نسخهٔ **2.5.2 (کد 21)** نوشته شده است و دستورالعمل‌های ساده برای رانندگان ناوگان و مدیران فنی سامانه بارپرو جهت استفاده از اپلیکیشن اندروید **Forward BarPro** و اتصال به سرور اتوماسیون بارنامه را شرح می‌دهد. آخرین انتشار عمومی GitHub هم‌اکنون **v2.5.2 (کد 21)** است.
 
 ---
 
 ## بخش اول: راهنمای رانندگان ناوگان (Driver User Guide)
 
 ### ۱. نصب و اجرای برنامه
-1. فایل نصبی **Forward BarPro** (APK راننده: `Forward-BarPro-Driver-2.5.1.apk` در تحویل محلی یا `Forward-BarPro-Driver-2.1.15.apk` در GitHub) را دانلود و روی گوشی نصب کنید. اگر نسخهٔ قبلی با همان امضا نصب است، گزینهٔ به‌روزرسانی را انتخاب کنید تا داده‌ها و هویت دستگاه باقی بمانند.
+1. فایل نصبی **Forward BarPro** (APK راننده: `Forward-BarPro-Driver-2.5.2.apk` در GitHub Release `v2.5.2` و پوشهٔ محلی `releases/v2.5.2/`) را دانلود و روی گوشی نصب کنید. اگر نسخهٔ قبلی با همان امضا نصب است، گزینهٔ به‌روزرسانی را انتخاب کنید تا داده‌ها و هویت دستگاه باقی بمانند.
 2. آیکون برنامه با نشان رسمی بارپرو و عنوان **Forward BarPro** در لیست برنامه‌های گوشی ظاهر می‌شود.
 3. برنامه را اجرا نمایید.
 
@@ -27,9 +27,9 @@
 
 ---
 
-### ۳. فعال‌سازی راننده (نسخهٔ 2.5.1)
+### ۳. فعال‌سازی راننده (نسخهٔ 2.5.2)
 
-در 2.5.1، اپ راننده آدرس `http://87.107.160.251` را روی پورت ۸۰ به‌صورت پیش‌فرض دارد و برای فعال‌سازی نیازی به تایپ آدرس یا کلید نیست. برای فعال‌سازی اولیه، اینترنت گوشی و یک هاب فعال و آنلاین لازم است.
+در 2.5.1/2.5.2، اپ راننده آدرس `http://87.107.160.251` را روی پورت ۸۰ به‌صورت پیش‌فرض دارد و برای فعال‌سازی نیازی به تایپ آدرس یا کلید نیست. برای فعال‌سازی اولیه، اینترنت گوشی و یک هاب فعال و آنلاین لازم است.
 
 #### الف) فعال‌سازی خودکار با سیم‌کارت (مسیر اصلی)
 1. مجوزهای بالا را تأیید کنید و مطمئن شوید سیم‌کارت ثبت‌شده و سیم‌کارت پیش‌فرض SMS در Android مشخص است.
@@ -138,11 +138,11 @@
 
 | فلور | فایل دیباگ | فایل Release | نصب روی |
 | :--- | :--- | :--- | :--- |
-| `driver` | `Forward-BarPro-Driver-driverDebug.apk` | `Forward-BarPro-Driver-driverRelease.apk` / `Forward-BarPro-Driver-2.5.1.apk` | گوشی راننده |
-| `hub` | `Forward-BarPro-Hub-hubDebug.apk` | `Forward-BarPro-Hub-hubRelease.apk` / `Forward-BarPro-Hub-2.5.1.apk` | گوشی ۲ سیم‌کارتهٔ دفتر |
+| `driver` | `Forward-BarPro-Driver-driverDebug.apk` | `Forward-BarPro-Driver-driverRelease.apk` / `Forward-BarPro-Driver-2.5.2.apk` | گوشی راننده |
+| `hub` | `Forward-BarPro-Hub-hubDebug.apk` | `Forward-BarPro-Hub-hubRelease.apk` / `Forward-BarPro-Hub-2.5.2.apk` | گوشی ۲ سیم‌کارتهٔ دفتر |
 
 #### الف) هاب — ارتقای هاب موجود و هاب تازه
-- **هاب موجود**: APK عمومی هاب (مثل `Forward-BarPro-Hub-2.5.1.apk` یا `Forward-BarPro-Hub-2.1.15.apk`) را روی نصب قبلی به‌روزرسانی کنید. برنامه را حذف نکنید تا پروفایل، کلید `HUB1_...`، شماره‌های هاب و تصمیم‌های توقف/رضایت حفظ شوند.
+- **هاب موجود**: APK عمومی هاب (مثل `Forward-BarPro-Hub-2.5.2.apk`) را روی نصب قبلی به‌روزرسانی کنید. برنامه را حذف نکنید تا پروفایل، کلید `HUB1_...`، شماره‌های هاب و تصمیم‌های توقف/رضایت حفظ شوند.
 - **هاب تازه**: به **APK خصوصی یک‌بارمصرف سازمان** نیاز دارد که خارج از Git و دارایی‌های عمومی ساخته می‌شود (`-PBARPRO_HUB_PROVISIONING_PROFILE_FILE=<فایل بیرونی> --no-build-cache`). فایل پروفایل شامل `protocol=barpro-hub-install-v1`، سرور معتبر، قابلیت ۴۳ کاراکتری و `expires_at` حداکثر ۲۴ ساعت است. پس از مجوزهای Android و اینترنت اولیه، اپ با `POST /api/v1/otp/hub-enroll` قابلیت، `device_id` (`hub_` + ۳۲ هگز اول SHA-256 کلید عمومی) و امضا را می‌فرستد و توکن `HUB1_<16hex>_<64hex>` و پروفایل را می‌گیرد. همان فایل را فقط به مسئول همان هاب بدهید؛ نصب دوباره روی گوشی دوم هاب دوم نمی‌سازد.
 - شماره‌های دو سیم‌کارت هاب را در شیت «مشخصات پایانه هاب ناوگان» (یا زمان بیلد با `-PBARPRO_HUB_PHONE_MCI` / `-PBARPRO_HUB_PHONE_IRANCELL`) وارد کنید تا مسیر درون‌شبکه‌ای و فیل‌اور کار کند. با یک شماره، ارسال به همان شماره تنزل می‌یابد.
 - هاب پاکت `BP1#...` را از هر فرستنده دریافت و امضای HMAC را محلی بررسی می‌کند، در outbox دیتابیس Room نگه می‌دارد و به `/api/v1/otp/sms-gateway` تحویل می‌دهد. هاب همچنین OTPهای مستقیم دریافتی را با `hub_numbers` و `hub_target_phone` به `/api/v1/otp/sms-forwarder` می‌فرستد.
@@ -157,6 +157,7 @@
 - هارت‌بیت سلامت با `healthCheckIntervalMinutes` تنظیم می‌شود: پیش‌فرض **۵ دقیقه**، بازه مجاز **۱ تا ۶۰ دقیقه**.
 - `SmsForwarderClient.checkHealth` پاسخ `ready` و `success` را می‌پذیرد و `otp_detected` را برای OTP لازم دارد.
 - وضعیت `duplicate` (از تکرار همان پیامک) تحویل موفق محسوب می‌شود.
+- در ۲٫۵٫۲ هشدار قطعی برای خطاهای سریع پشت‌سرهم (زیر ۳۰ ثانیه) یک‌بار شمرده می‌شود، خطاهای `502`/`504` پیام متمایز دارند، و تست مسیر پیامک تا ۷۵ ثانیه (۲۵ بار هر ۳ ثانیه) منتظر رسید می‌ماند.
 
 ---
 
@@ -168,12 +169,12 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 ./gradlew --offline lintDriverDebug lintHubDebug
 ```
 
-* snapshot ۲۰۲۶-۱۲-۱۹ (2.5.1): Driver ۴۴۸ آزمون (۴۴۶ پاس، ۲ skip) و Hub ۳۸۰ آزمون (۳۷۳ پاس، ۷ skip)؛ جمع ۸۲۸ آزمون با ۰ شکست/خطا. این عدد یک snapshot است؛ مقدار معتبر را از خروجی همان اجرا گزارش کنید.
+* snapshot ۲۰۲۶-۱۲-۲۵ (2.5.2): Driver ۴۵۴ آزمون (۴۵۲ پاس، ۲ skip) و Hub ۳۸۶ آزمون (۳۷۵ پاس، ۱۱ skip)؛ جمع ۸۴۰ آزمون با ۰ شکست/خطا. این عدد یک snapshot است؛ مقدار معتبر را از خروجی همان اجرا گزارش کنید.
 * `BarProContractTest` (قرارداد وب‌هوک و مسیرها)، `SmsParserTest` (استخراج کد فارسی/انگلیسی و ۵/۶ رقمی)،
   `CarrierDetectorTest` (تشخیص اپراتور + حل شماره‌های هاب + تضمین تمایز failover از primary)،
   `SmsFallbackEnvelopeTest` (امضا، تجزیه و مقایسه زمان‌ثابت) و `DatabaseMigrationTest`
   (مهاجرت‌های ۶→۱۱).
-* `BootstrapCoordinatorTest`، `BootstrapActivationSimTest`، `Phase1ActivationTest` و `EnrollmentNameNormalizationTest` اصلاحات 2.5.1 فعال‌سازی را پوشش می‌دهند؛ `NativeRelaySafetyTest` و `Phase25DriverReadinessE2ETest` روی دستگاه/شبیه‌ساز اجرا می‌شوند.
+* `BootstrapCoordinatorTest`، `BootstrapActivationSimTest`، `Phase1ActivationTest` و `EnrollmentNameNormalizationTest` اصلاحات 2.5.1 فعال‌سازی را پوشش می‌دهند و `DriverHeartbeatAndProbeReliabilityTest` debounce هشدار، Heartbeat تکراری و مهلت Probe پیامک 2.5.2 را پوشش می‌دهد؛ `NativeRelaySafetyTest` و `Phase25DriverReadinessE2ETest` روی دستگاه/شبیه‌ساز اجرا می‌شوند.
 * ماتریس انطباق در [`BarPro_Forwarder_Compatibility_Audit.xlsx`](BarPro_Forwarder_Compatibility_Audit.xlsx) به‌صورت snapshot تاریخ‌دار (اکتبر ۲۰۲۶) مستند است؛ اعداد آزمون و قاعدهٔ OTP آن قدیمی‌اند.
 
-جزئیات نسخه‌ها و شواهد در [README.md](README.md)، [RELEASE_2_5_1.fa.md](RELEASE_2_5_1.fa.md) و [ARCHITECTURE.md](ARCHITECTURE.md) آمده است.
+جزئیات نسخه‌ها و شواهد در [README.md](README.md)، [RELEASE_2_5_2.fa.md](RELEASE_2_5_2.fa.md) و [ARCHITECTURE.md](ARCHITECTURE.md) آمده است.
