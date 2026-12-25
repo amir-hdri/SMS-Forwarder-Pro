@@ -44,31 +44,50 @@ data class ServerHealthState(
 
 object ServerHealthMonitor {
 
+    private const val FAILURE_DEBOUNCE_WINDOW_MS = 30_000L
+
+    private val stateLock = Any()
+    private val periodicLock = Any()
     private val _healthState = MutableStateFlow(ServerHealthState())
     val healthState: StateFlow<ServerHealthState> = _healthState.asStateFlow()
+
+    @Volatile
+    private var lastFailureCountedTimestampMs: Long = 0L
 
     private var periodicJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO)
 
     internal fun reset() {
-        _healthState.value = ServerHealthState()
+        synchronized(stateLock) {
+            lastFailureCountedTimestampMs = 0L
+            _healthState.value = ServerHealthState()
+        }
     }
 
-    fun recordSuccess(context: Context?, endpointUrl: String, latencyMs: Long = 0L, driverProfileId: String? = null) {
-        val currentState = _healthState.value.takeIf { it.driverProfileId == driverProfileId } ?: ServerHealthState()
-        val wasAlertActive = currentState.isAlertActive
+    internal fun isPeriodicMonitoringActive(): Boolean = synchronized(periodicLock) { periodicJob?.isActive == true }
 
-        _healthState.value = currentState.copy(
-            status = ServerHealthStatus.CONNECTED,
-            lastSuccessTimestamp = System.currentTimeMillis(),
-            lastCheckedTimestamp = System.currentTimeMillis(),
-            consecutiveFailures = 0,
-            lastLatencyMs = latencyMs,
-            lastErrorMessage = null,
-            endpointUrl = endpointUrl,
-            isAlertActive = false,
-            driverProfileId = driverProfileId
-        )
+    internal fun currentPeriodicJob(): Job? = synchronized(periodicLock) { periodicJob }
+
+    fun recordSuccess(context: Context?, endpointUrl: String, latencyMs: Long = 0L, driverProfileId: String? = null) {
+        val wasAlertActive = synchronized(stateLock) {
+            val currentState = _healthState.value.takeIf { it.driverProfileId == driverProfileId } ?: ServerHealthState()
+            val previouslyAlerting = currentState.isAlertActive
+            val now = System.currentTimeMillis()
+            lastFailureCountedTimestampMs = 0L
+
+            _healthState.value = currentState.copy(
+                status = ServerHealthStatus.CONNECTED,
+                lastSuccessTimestamp = now,
+                lastCheckedTimestamp = now,
+                consecutiveFailures = 0,
+                lastLatencyMs = latencyMs,
+                lastErrorMessage = null,
+                endpointUrl = endpointUrl,
+                isAlertActive = false,
+                driverProfileId = driverProfileId
+            )
+            previouslyAlerting
+        }
 
         if (wasAlertActive && context != null) {
             ServerHealthNotifier.showRecoveryNotification(context, endpointUrl)
@@ -79,32 +98,50 @@ object ServerHealthMonitor {
         context: Context,
         endpointUrl: String,
         errorMessage: String?,
-        config: ForwardConfig
+        config: ForwardConfig,
+        nowMs: Long = System.currentTimeMillis()
     ) {
-        val profileId = driverHealthProfileId(config)
-        val currentState = _healthState.value.takeIf { it.driverProfileId == profileId } ?: ServerHealthState()
-        val newFailures = currentState.consecutiveFailures + 1
-        val shouldShowAlert = config.enableHealthAlertNotification &&
-                config.isMasterEnabled &&
-                newFailures >= config.healthFailureThreshold
+        val alertPayload = synchronized(stateLock) {
+            val profileId = driverHealthProfileId(config)
+            val currentState = _healthState.value.takeIf { it.driverProfileId == profileId } ?: ServerHealthState()
+            val sameProfileIncident = _healthState.value.driverProfileId == profileId &&
+                currentState.status == ServerHealthStatus.DISCONNECTED &&
+                currentState.consecutiveFailures > 0 &&
+                lastFailureCountedTimestampMs > 0L &&
+                nowMs >= lastFailureCountedTimestampMs &&
+                (nowMs - lastFailureCountedTimestampMs) < FAILURE_DEBOUNCE_WINDOW_MS
+            val newFailures = if (sameProfileIncident) currentState.consecutiveFailures else currentState.consecutiveFailures + 1
+            if (!sameProfileIncident) {
+                lastFailureCountedTimestampMs = nowMs
+            }
+            val shouldShowAlert = config.enableHealthAlertNotification &&
+                    config.isMasterEnabled &&
+                    newFailures >= config.healthFailureThreshold
 
-        _healthState.value = currentState.copy(
-            status = ServerHealthStatus.DISCONNECTED,
-            lastCheckedTimestamp = System.currentTimeMillis(),
-            consecutiveFailures = newFailures,
-            lastErrorMessage = errorMessage,
-            endpointUrl = endpointUrl,
-            isAlertActive = shouldShowAlert || currentState.isAlertActive,
-            driverProfileId = profileId
-        )
+            _healthState.value = currentState.copy(
+                status = ServerHealthStatus.DISCONNECTED,
+                lastCheckedTimestamp = nowMs,
+                consecutiveFailures = newFailures,
+                lastErrorMessage = errorMessage,
+                endpointUrl = endpointUrl,
+                isAlertActive = shouldShowAlert || currentState.isAlertActive,
+                driverProfileId = profileId
+            )
 
-        if (shouldShowAlert) {
+            if (shouldShowAlert && (!sameProfileIncident || !currentState.isAlertActive)) {
+                Pair(newFailures, currentState.lastSuccessTimestamp)
+            } else {
+                null
+            }
+        }
+
+        if (alertPayload != null) {
             ServerHealthNotifier.showDisconnectedAlert(
                 context = context,
                 endpointUrl = endpointUrl,
-                consecutiveFailures = newFailures,
+                consecutiveFailures = alertPayload.first,
                 errorMessage = errorMessage,
-                lastSuccessTimestamp = currentState.lastSuccessTimestamp
+                lastSuccessTimestamp = alertPayload.second
             )
         }
     }
@@ -143,34 +180,40 @@ object ServerHealthMonitor {
         context: Context,
         configProvider: suspend () -> ForwardConfig,
         client: SmsForwarderClient,
-        onPeriodicTick: (suspend () -> Unit)? = null
+        onPeriodicTick: (suspend () -> Unit)? = null,
+        restartIfActive: Boolean = true
     ) {
-        periodicJob?.cancel()
-        periodicJob = scope.launch {
-            while (isActive) {
-                val config = configProvider()
-                if (config.isMasterEnabled && config.userConsentGiven &&
-                    !com.example.update.UpdateStore.getInstance(context).blockedByMandatoryUpdate) {
-                    try {
-                        // The repository callback owns current-profile checks and the single heartbeat.
-                        if (onPeriodicTick != null) onPeriodicTick.invoke()
-                        else if (com.example.BuildConfig.APP_ROLE != "DRIVER") performHealthPing(context, config, client)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (e: Exception) {
-                        e.printStackTrace()
+        synchronized(periodicLock) {
+            if (!restartIfActive && periodicJob?.isActive == true) return
+            periodicJob?.cancel()
+            periodicJob = scope.launch {
+                while (isActive) {
+                    val config = configProvider()
+                    if (config.isMasterEnabled && config.userConsentGiven &&
+                        !com.example.update.UpdateStore.getInstance(context).blockedByMandatoryUpdate) {
+                        try {
+                            // The repository callback owns current-profile checks and the single heartbeat.
+                            if (onPeriodicTick != null) onPeriodicTick.invoke()
+                            else if (com.example.BuildConfig.APP_ROLE != "DRIVER") performHealthPing(context, config, client)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
                     }
-                }
 
-                val intervalMinutes = config.healthCheckIntervalMinutes.coerceIn(1, 60)
-                delay(intervalMinutes * 60 * 1000L)
+                    val intervalMinutes = config.healthCheckIntervalMinutes.coerceIn(1, 60)
+                    delay(intervalMinutes * 60 * 1000L)
+                }
             }
         }
     }
 
     fun stopPeriodicMonitoring(context: Context? = null) {
-        periodicJob?.cancel()
-        periodicJob = null
+        synchronized(periodicLock) {
+            periodicJob?.cancel()
+            periodicJob = null
+        }
         if (context != null) {
             ServerHealthNotifier.dismissDisconnectedAlert(context)
         }

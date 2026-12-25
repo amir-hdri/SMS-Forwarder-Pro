@@ -71,7 +71,8 @@ object ServerHealthNotifier {
             errorMessage.contains("timeout", ignoreCase = true) -> "پایان مهلت زمان اتصال (Timeout)"
             errorMessage.contains("404", ignoreCase = true) -> "آدرس وب‌هوک یافت نشد (404 Not Found)"
             errorMessage.contains("401", ignoreCase = true) || errorMessage.contains("403", ignoreCase = true) -> "خطای احراز هویت توکن یا کلید API"
-            errorMessage.contains("500", ignoreCase = true) || errorMessage.contains("502", ignoreCase = true) || errorMessage.contains("503", ignoreCase = true) -> "خطای داخلی سمت سرور ($errorMessage)"
+            errorMessage.contains("502", ignoreCase = true) || errorMessage.contains("504", ignoreCase = true) -> errorMessage
+            errorMessage.contains("500", ignoreCase = true) || errorMessage.contains("503", ignoreCase = true) -> "خطای داخلی سمت سرور ($errorMessage)"
             else -> errorMessage
         }
 

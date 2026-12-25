@@ -284,9 +284,11 @@ class DriverForwardingStrategyTest {
         repository.performHeartbeatAndCommandPoll()
 
         // Only a successful ping coalesces: a failure stays retryable at once
-        // instead of suppressing the next automatic heartbeat for 30 seconds.
+        // instead of suppressing the next automatic heartbeat for 30 seconds,
+        // while rapid back-to-back failures within the debounce window count
+        // as a single outage incident in ServerHealthMonitor.
         assertEquals("A failed automatic check must not suppress the next attempt", 2, requests.get())
-        assertEquals(2, ServerHealthMonitor.healthState.value.consecutiveFailures)
+        assertEquals(1, ServerHealthMonitor.healthState.value.consecutiveFailures)
         repository.checkServerHealth(context)
         assertEquals("The user can still explicitly refresh", 3, requests.get())
     }

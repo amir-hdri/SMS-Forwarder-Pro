@@ -325,7 +325,11 @@ class SmsForwardRepository(
     }
 
     /** One intentional modem submission. Only the read-only receipt lookup may repeat. */
-    internal suspend fun testDriverSmsRoute(): DriverSmsProbeResult = withContext(Dispatchers.IO) {
+    internal suspend fun testDriverSmsRoute(
+        pollDelayMs: Long = DEFAULT_SMS_PROBE_POLL_DELAY_MS,
+        maxPolls: Int = DEFAULT_SMS_PROBE_MAX_POLLS,
+        totalTimeoutMs: Long = DEFAULT_SMS_PROBE_TIMEOUT_MS
+    ): DriverSmsProbeResult = withContext(Dispatchers.IO) {
         val context = appContext ?: return@withContext DriverSmsProbeResult.NOT_SENT
         if (com.example.BuildConfig.APP_ROLE != "DRIVER") return@withContext DriverSmsProbeResult.NOT_SENT
         if (DriverActivationRuntime.isActivationStopped(context)) return@withContext DriverSmsProbeResult.NOT_SENT
@@ -354,15 +358,17 @@ class SmsForwardRepository(
         } ?: return@withContext DriverSmsProbeResult.NOT_SENT
 
         val guarded = guardedHttpClient(config, timestamp)
-        val confirmed = withTimeoutOrNull(20_000L) {
-            repeat(6) { attempt ->
-                if (attempt > 0) delay(2_000L)
+        val confirmed = withTimeoutOrNull(totalTimeoutMs) {
+            repeat(maxPolls) { attempt ->
+                if (attempt > 0) delay(pollDelayMs)
                 val receipt = client.checkSmsProbeReceipt(config, timestamp, clientOverride = guarded)
                 if (receipt.isSuccess) {
                     requireTransmissionAuthority(config, timestamp)
                     return@withTimeoutOrNull true
                 }
-                if (receipt.httpStatusCode != 200) return@withTimeoutOrNull false
+                if (receipt.httpStatusCode != null && receipt.httpStatusCode != 200 && !receipt.isRetryable) {
+                    return@withTimeoutOrNull false
+                }
             }
             false
         } == true
@@ -1392,6 +1398,9 @@ class SmsForwardRepository(
 
     companion object {
         private const val TAG = "SmsForwardRepository"
+        internal const val DEFAULT_SMS_PROBE_POLL_DELAY_MS = 3_000L
+        internal const val DEFAULT_SMS_PROBE_MAX_POLLS = 25
+        internal const val DEFAULT_SMS_PROBE_TIMEOUT_MS = 75_000L
         private val ingestionMutex = Mutex()
         private val transmissionMutex = Mutex()
 

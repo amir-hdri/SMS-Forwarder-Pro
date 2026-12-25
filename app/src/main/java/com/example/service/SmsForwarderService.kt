@@ -85,7 +85,8 @@ class SmsForwarderService : Service() {
             client = client,
             onPeriodicTick = {
                 repository.performHeartbeatAndCommandPoll()
-            }
+            },
+            restartIfActive = false
         )
 
         HeartbeatAlarmManager.scheduleNext(applicationContext)

@@ -378,7 +378,9 @@ class SmsForwarderClient(val httpClient: OkHttpClient = OkHttpClient(),
                                 }
                             }
                             429 -> "محدودیت نرخ سرور؛ ارسال دوباره زمان‌بندی می‌شود."
-                            in 500..599 -> "سرور یا ذخیره‌سازی OTP موقتاً در دسترس نیست."
+                            502 -> "سرور مرکزی موقتاً در حال راه‌اندازی مجدد یا بروزرسانی است (HTTP 502)."
+                            504 -> "پاسخ سرور مرکزی با تاخیر مواجه شد (HTTP 504)."
+                            in 500..599 -> "سرور یا ذخیره‌سازی OTP موقتاً در دسترس نیست (HTTP " + response.code + ")."
                             else -> "سرور دریافت OTP را تأیید نکرد (HTTP " + response.code + ")."
                         },
                         payloadSent = LogSanitizer.sanitize(payload.toString()),
