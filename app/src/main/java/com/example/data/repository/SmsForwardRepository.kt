@@ -309,19 +309,79 @@ class SmsForwardRepository(
                     ServerHealthMonitor.recordHealthResult(context, config, result)
                 }
             }
-        if (com.example.network.CellularEgress.isVpnActive(context)) {
+        val result = if (com.example.network.CellularEgress.isVpnActive(context)) {
             val egress = com.example.network.CellularEgress.acquire(context, timeoutMs = 4_000L)
             if (egress != null) {
-                return egress.use { session ->
+                egress.use { session ->
                     requireTransmissionAuthority(config, timestamp)
                     val boundClient = session.bind(guarded).newBuilder()
                         .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.MILLISECONDS))
                         .build()
                     ping(boundClient)
                 }
+            } else {
+                ping(guarded)
             }
+        } else {
+            ping(guarded)
         }
-        return ping(guarded)
+        // No HTTP status at all means the device could not reach the network
+        // (mobile data off / no route). Presence must not depend on IP data:
+        // hand one throttled signed HEALTH_CHECK envelope to the modem for hub
+        // relay. Responses with a status code prove IP connectivity exists and
+        // never spend a paid SMS here.
+        if (!result.isSuccess && result.httpStatusCode == null) {
+            sendDriverSmsLiveness(context, config, timestamp)
+        }
+        return result
+    }
+
+    /**
+     * Signed GSM liveness for when HTTP heartbeat is transport-dead. The hub
+     * relays HEALTH_CHECK envelopes to the server gateway, which records
+     * sms_health_check presence; throttled well inside the server stale
+     * window so an offline driver costs at most one SMS per interval.
+     */
+    private suspend fun sendDriverSmsLiveness(
+        context: Context,
+        config: ForwardConfig,
+        timestamp: Long
+    ): Boolean {
+        val prefs = context.getSharedPreferences("barpro_driver_health", Context.MODE_PRIVATE)
+        val previous = prefs.getLong("last_modem_dispatch_ms", 0)
+        if (timestamp - previous in 0 until DRIVER_SMS_LIVENESS_MIN_INTERVAL_MS) return false
+        val phone = com.example.utils.SmsParser.normalizePhoneNumber(config.driverPhone)
+        if (!phone.matches(Regex("09[0-9]{9}"))) return false
+        val hubs = com.example.enrollment.EnrollmentContract.hubNumbers(
+            config,
+            com.example.BuildConfig.DEFAULT_HUB_PHONE_MCI,
+            com.example.BuildConfig.DEFAULT_HUB_PHONE_IRANCELL
+        )
+        val destination = com.example.utils.CarrierDetector.resolveRoute(
+            phone, hubs.mci, hubs.irancell, context
+        ).primaryNumber
+        if (destination.isBlank()) return false
+        val operation = currentCoroutineContext()
+        val handedOff = com.example.utils.SmsRelayHelper.sendFallbackSms(
+            context = context,
+            destinationPhone = destination,
+            driverId = config.driverId,
+            driverPhone = phone,
+            code = "HEALTH_CHECK",
+            receivedTimestamp = timestamp,
+            webhookSecret = BarProContract.token(config),
+            subscriptionId = com.example.utils.DriverSmsSubscription.known(context, phone),
+            beforeHandoff = {
+                operation.ensureActive()
+                if (DriverActivationRuntime.isActivationStopped(context)) {
+                    throw CancellationException("Driver forwarding was stopped before SMS liveness handoff")
+                }
+            }
+        )
+        if (handedOff) {
+            prefs.edit().putLong("last_modem_dispatch_ms", timestamp).apply()
+        }
+        return handedOff
     }
 
     /** One intentional modem submission. Only the read-only receipt lookup may repeat. */
@@ -1401,6 +1461,8 @@ class SmsForwardRepository(
         internal const val DEFAULT_SMS_PROBE_POLL_DELAY_MS = 3_000L
         internal const val DEFAULT_SMS_PROBE_MAX_POLLS = 25
         internal const val DEFAULT_SMS_PROBE_TIMEOUT_MS = 75_000L
+        // Server forwarder presence goes stale after 1200s; stay well inside it.
+        internal const val DRIVER_SMS_LIVENESS_MIN_INTERVAL_MS = 10 * 60_000L
         private val ingestionMutex = Mutex()
         private val transmissionMutex = Mutex()
 

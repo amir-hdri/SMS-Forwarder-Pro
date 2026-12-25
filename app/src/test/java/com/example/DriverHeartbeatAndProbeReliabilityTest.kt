@@ -40,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSmsManager
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -67,6 +68,13 @@ class DriverHeartbeatAndProbeReliabilityTest {
         enableHealthAlertNotification = true,
         healthFailureThreshold = 2
     )
+
+    private fun modem(): SmsManager = if (Build.VERSION.SDK_INT >= 31) {
+        context.getSystemService(SmsManager::class.java).createForSubscriptionId(17)
+    } else {
+        @Suppress("DEPRECATION")
+        SmsManager.getSmsManagerForSubscriptionId(17)
+    }
 
     @Before
     fun setUp() {
@@ -252,5 +260,79 @@ class DriverHeartbeatAndProbeReliabilityTest {
         val result = repository.testDriverSmsRoute(pollDelayMs = 1L, maxPolls = 10, totalTimeoutMs = 5_000L)
         assertEquals(DriverSmsProbeResult.CONFIRMED, result)
         assertEquals(3, polls.get())
+    }
+
+    @Test
+    fun driverHeartbeatFallsBackToSmsHealthCheckWhenHttpTransportFails() = runBlocking {
+        assumeTrue(BuildConfig.APP_ROLE == "DRIVER")
+        ShadowSmsManager.setDefaultSmsSubscriptionId(1)
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        val config = driverConfig()
+        val httpClient = OkHttpClient.Builder().addInterceptor {
+            throw java.io.IOException("Network unreachable: mobile data off")
+        }.build()
+        val repository = SmsForwardRepository(db, SmsForwarderClient(httpClient, appContext = context), context)
+        repository.saveConfig(config)
+        com.example.utils.DriverSmsSubscription.remember(context, driverPhone, "SIM 2 (Sub #17)")
+
+        val result = repository.performHeartbeatAndCommandPoll()
+
+        assertFalse("HTTP heartbeat itself still failed", result.isSuccess)
+        val sent = shadowOf(modem()).lastSentTextMessageParams
+        assertNotNull("Offline driver must fall back to a signed SMS HEALTH_CHECK via the hub", sent)
+        assertTrue(
+            "SMS liveness must go to a configured hub number",
+            sent!!.destinationAddress in setOf(config.fallbackServerPhoneNumber, config.hubIrancellPhoneNumber)
+        )
+        val frame = requireNotNull(com.example.utils.SmsFallbackEnvelope.parse(sent.text))
+        assertEquals("HEALTH_CHECK", frame.code)
+        assertEquals(driverPhone, frame.phone)
+    }
+
+    @Test
+    fun driverHeartbeatSmsLivenessIsThrottledWithinWindow() = runBlocking {
+        assumeTrue(BuildConfig.APP_ROLE == "DRIVER")
+        ShadowSmsManager.setDefaultSmsSubscriptionId(1)
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        val httpClient = OkHttpClient.Builder().addInterceptor {
+            throw java.io.IOException("Network unreachable: mobile data off")
+        }.build()
+        val repository = SmsForwardRepository(db, SmsForwarderClient(httpClient, appContext = context), context)
+        repository.saveConfig(driverConfig())
+        com.example.utils.DriverSmsSubscription.remember(context, driverPhone, "SIM 2 (Sub #17)")
+
+        repository.performHeartbeatAndCommandPoll()
+        assertNotNull(shadowOf(modem()).lastSentTextMessageParams)
+
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        repository.performHeartbeatAndCommandPoll()
+        assertNull(
+            "A second SMS liveness within the throttle window must not consume GSM credit again",
+            shadowOf(modem()).lastSentTextMessageParams
+        )
+    }
+
+    @Test
+    fun driverHeartbeatDoesNotSendSmsWhenHttpSucceeds() = runBlocking {
+        assumeTrue(BuildConfig.APP_ROLE == "DRIVER")
+        ShadowSmsManager.setDefaultSmsSubscriptionId(1)
+        shadowOf(modem()).clearLastSentTextMessageParams()
+        val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .body("""{"success":true,"status":"ready"}""".toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        val repository = SmsForwardRepository(db, SmsForwarderClient(httpClient, appContext = context), context)
+        repository.saveConfig(driverConfig())
+        com.example.utils.DriverSmsSubscription.remember(context, driverPhone, "SIM 2 (Sub #17)")
+
+        val result = repository.performHeartbeatAndCommandPoll()
+
+        assertTrue(result.errorMessage, result.isSuccess)
+        assertNull(
+            "Successful HTTP heartbeat must not spend a paid SMS",
+            shadowOf(modem()).lastSentTextMessageParams
+        )
     }
 }

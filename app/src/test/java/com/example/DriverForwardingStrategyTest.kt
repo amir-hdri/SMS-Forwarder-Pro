@@ -233,11 +233,12 @@ class DriverForwardingStrategyTest {
     }
 
     @Test
-    fun automaticHealthDoesNotFallBackToSmsWhenServerIsUnreachable() = runBlocking {
+    fun automaticHealthFallsBackToSmsHealthCheckWhenHttpTransportFails() = runBlocking {
+        org.junit.Assume.assumeTrue(BuildConfig.APP_ROLE == "DRIVER")
         val httpAttempts = AtomicInteger()
         val httpClient = OkHttpClient.Builder().addInterceptor {
             httpAttempts.incrementAndGet()
-            throw IOException("Server unreachable")
+            throw IOException("Network unreachable: mobile data off")
         }.build()
         val repository = SmsForwardRepository(db, SmsForwarderClient(httpClient), context)
         repository.saveConfig(baseConfig)
@@ -245,7 +246,12 @@ class DriverForwardingStrategyTest {
 
         val result = repository.performHeartbeatAndCommandPoll()
 
-        assertNull("Server failure must not cause a paid SMS", shadowOf(modem()).lastSentTextMessageParams)
+        // HTTP heartbeat itself failed, but presence must survive on the GSM
+        // path: one throttled signed HEALTH_CHECK envelope to the hub.
+        val sent = shadowOf(modem()).lastSentTextMessageParams
+        assertNotNull("Transport failure must fall back to SMS HEALTH_CHECK liveness", sent)
+        assertEquals(hubMci, sent!!.destinationAddress)
+        assertEquals("HEALTH_CHECK", com.example.utils.SmsFallbackEnvelope.parse(sent.text)?.code)
         assertEquals(1, httpAttempts.get())
         assertFalse(result.isSuccess)
     }
